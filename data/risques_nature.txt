@@ -1,0 +1,53 @@
+# Risques attachés à la NATURE d'un compte, quel que soit son montant.
+# Format : préfixes (séparés par des virgules)|niveau (élevé, moyen, faible)|nature du risque|diligence proposée|recherche à lancer dans Houjja
+# Un compte est signalé dès qu'il porte un solde ou un mouvement. Le préfixe le plus long l'emporte.
+# Ce tableau est le référentiel du cabinet : complétez-le librement. Les textes cités doivent être relus dans Houjja.
+3497,4497|élevé|Compte transitoire ou d'attente : opérations non imputées à leur compte définitif|Obtenir le détail ligne à ligne et imputer chaque opération ; le compte doit être soldé à la clôture|fonctionnement du compte 3497 comptes transitoires ou d'attente
+5115|élevé|Virements de fonds non dénoués à la clôture|Rapprocher avec les relevés bancaires du mois suivant ; le compte doit être soldé|fonctionnement du compte 5115 virements de fonds
+5161,5165|élevé|Espèces : risque de détournement, de solde créditeur et de charges payées en espèces non déductibles|Procès-verbal d'inventaire de caisse ; contrôle chronologique du solde ; revue des paiements en espèces|déductibilité des charges réglées en espèces
+3463|élevé|Compte courant d'associé débiteur : avance consentie à un associé|Vérifier la convention, la rémunération et la licéité de l'avance selon la forme de la société|comptes courants d'associés débiteurs conventions interdites
+4463,1485|moyen|Comptes courants d'associés créditeurs : rémunération et convention|Vérifier la convention, le taux d'intérêt appliqué et la libération intégrale du capital|déductibilité des intérêts des comptes courants d'associés
+3461,3462,1119|moyen|Capital souscrit non libéré|Vérifier les délais légaux de libération et l'incidence sur la déductibilité des intérêts servis aux associés|libération du capital délai
+16|élevé|Comptes de liaison non soldés entre siège et établissements|Rapprocher les comptes réciproques ; ils doivent s'annuler au niveau de l'entité|comptes de liaison des établissements et succursales
+211,212|moyen|Immobilisations en non-valeurs : charges activées sans valeur patrimoniale|Vérifier la nature des charges activées, le plan d'amortissement et l'incidence sur la distribution de dividendes|immobilisation en non-valeurs amortissement durée
+2128|élevé|Autres charges à répartir : poste résiduel servant à différer des charges|Justifier chaque activation par un texte ou un avis du CNC ; vérifier l'étalement retenu|charges à répartir sur plusieurs exercices conditions
+221|moyen|Frais de recherche et développement activés|Vérifier les conditions d'activation (projet individualisé, chances de réussite)|immobilisation en recherche et développement conditions
+223|moyen|Fonds commercial : valeur non amortie, dépréciation éventuelle|Vérifier le coût d'acquisition et l'existence d'indices de perte de valeur|fonds commercial évaluation dépréciation
+239,2285|moyen|Immobilisations en cours : mise en service non constatée, amortissement différé|Obtenir l'état d'avancement et la date de mise en service ; vérifier l'ancienneté des en-cours|immobilisations corporelles en cours
+2340|moyen|Matériel de transport : amortissement fiscalement plafonné pour les véhicules de tourisme|Identifier les véhicules de tourisme et calculer la fraction d'amortissement non déductible|amortissement véhicules de transport de personnes plafond
+251,258,2483|moyen|Titres et créances rattachées : évaluation à l'inventaire et parties liées|Comparer la valeur comptable à la quote-part de situation nette ; revoir les conventions|titres de participation évaluation provision
+2411,2415|moyen|Prêts au personnel ou aux associés|Vérifier les contrats, l'échéancier et la rémunération|prêts aux associés
+31|moyen|Stocks : existence, évaluation et dépréciation|Assister à l'inventaire physique ; vérifier la méthode de valorisation et les articles à rotation lente|évaluation des stocks méthodes
+3424|élevé|Clients douteux ou litigieux : provision et déductibilité|Vérifier la provision au cas par cas et l'engagement d'une action en recouvrement|provision pour créances douteuses déductibilité recours judiciaire
+3427,4417|moyen|Factures à établir ou non parvenues : séparation des exercices|Tester les livraisons et réceptions autour de la clôture|séparation des exercices factures à établir
+3491,4491,3493,4493|faible|Régularisations : rattachement des charges et produits à l'exercice|Recalculer les prorata à partir des contrats|charges constatées d'avance
+3455,4455,3456,4456|moyen|TVA : cohérence avec les déclarations|Rapprocher les soldes avec les déclarations de TVA et le chiffre d'affaires déclaré|TVA déductions conditions
+3453,4453,670|moyen|Impôt sur les résultats : acomptes, cotisation minimale, liquidation|Recalculer l'impôt et la cotisation minimale ; rapprocher les acomptes versés|cotisation minimale calcul
+4452,4457|moyen|Impôts et taxes dus : retenues à la source et taxes locales|Rapprocher avec les déclarations et les avis d'imposition|retenue à la source obligations de déclaration
+4441,4443,4445,4447,4448|moyen|Organismes sociaux : cotisations dues|Rapprocher les soldes avec les bordereaux de déclaration et la masse salariale|CNSS assiette des cotisations
+4432,3431|faible|Dettes et avances envers le personnel|Rapprocher avec le journal de paie du dernier mois|rémunérations dues au personnel
+4465|moyen|Dividendes à payer : retenue à la source|Vérifier la décision de distribution, la retenue à la source et son versement|retenue à la source produits des actions
+3488,4488|moyen|Divers débiteurs ou créanciers : comptes fourre-tout|Obtenir le détail et reclasser chaque opération dans son compte de tiers|fonctionnement du compte 3488 divers débiteurs
+151,155,450|moyen|Provisions pour risques et charges : estimation et déductibilité|Obtenir les pièces justifiant chaque provision (litige, mise en demeure) et son évaluation|provisions pour risques et charges conditions de déductibilité
+135|moyen|Provisions réglementées : conditions fiscales|Vérifier le texte qui fonde chaque provision et le respect des conditions d'emploi|provisions réglementées
+131|faible|Subventions d'investissement : rythme de reprise|Vérifier que la reprise suit l'amortissement des biens financés|subventions d'investissement reprise
+113|moyen|Écarts de réévaluation|Vérifier le fondement de la réévaluation et son traitement fiscal|réévaluation des immobilisations
+17,27,37,47|moyen|Écarts de conversion : dettes et créances en devises|Vérifier le cours de clôture et la provision pour pertes de change sur les écarts actif|écarts de conversion provision pour pertes de change
+552,553,554|moyen|Concours bancaires : dépendance au financement court terme|Rapprocher avec les autorisations et les états de rapprochement|crédits de trésorerie
+6132|moyen|Crédit-bail : engagement hors bilan|Vérifier le contrat, l'échéancier et l'information à donner|crédit-bail traitement comptable
+6135,6136|moyen|Personnel extérieur, intermédiaires et honoraires : déclaration et retenues|Vérifier la déclaration annuelle des honoraires et les retenues à la source applicables|déclaration des rémunérations versées à des tiers honoraires
+6137,6126|moyen|Redevances et prestations : retenue à la source si le prestataire est non résident|Identifier les prestataires non résidents et la retenue à la source ; revoir les prix de transfert|retenue à la source produits bruts non résidents
+6143|faible|Déplacements, missions et réceptions : justification|Vérifier les pièces et le lien avec l'activité|charges déductibles conditions générales
+61447,6144|faible|Cadeaux et publicité : conditions de déductibilité|Vérifier la valeur unitaire des cadeaux et le marquage publicitaire|cadeaux publicitaires déductibilité
+6146,61462,6586,65861|élevé|Dons et libéralités : déductibilité limitée aux bénéficiaires prévus par la loi|Identifier chaque bénéficiaire et le plafond applicable ; revoir le traitement des contributions exceptionnelles|dons déductibles bénéficiaires
+63114|moyen|Intérêts des comptes courants d'associés|Vérifier le taux, le plafond et la retenue à la source|intérêts comptes courants associés taux
+633,733|faible|Différences de change réalisées|Rapprocher avec les règlements en devises|pertes de change
+6182,6585|élevé|Créances irrécouvrables passées en perte|Vérifier le caractère définitif de la perte et les pièces qui la justifient|créances irrécouvrables déductibilité
+6583,65831,65833,6582|élevé|Pénalités, amendes et rappels d'impôts : charges non déductibles|Réintégrer au résultat fiscal ; analyser l'origine du redressement|amendes pénalités majorations non déductibles
+651,751|moyen|Cessions d'immobilisations : résultat de cession et régularisation de TVA|Recalculer la plus-value ; vérifier la régularisation de TVA et la sortie de l'actif|cession d'immobilisations régularisation TVA
+656|moyen|Subventions accordées|Vérifier le bénéficiaire et la déductibilité|subventions accordées
+658,758|moyen|Autres charges et produits non courants|Analyser chaque opération et son traitement fiscal|charges non courantes
+7197,7397,7597|élevé|Transferts de charges : neutralisation ou activation de charges|Justifier chaque transfert et le compte de destination|transferts de charges
+714|moyen|Immobilisations produites par l'entreprise : coût de production|Vérifier les éléments incorporés au coût et la TVA sur livraison à soi-même|immobilisations produites par l'entreprise pour elle-même coût de production
+716,756|faible|Subventions reçues|Vérifier la convention et le rattachement à l'exercice|subventions d'exploitation
+119,118|faible|Résultat : affectation|Vérifier la décision d'affectation et la dotation à la réserve légale|réserve légale dotation

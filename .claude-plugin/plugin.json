@@ -1,0 +1,5 @@
+{
+  "name": "cgnc-maroc",
+  "version": "0.1.0",
+  "description": "Plan comptable marocain (CGNC) : états de synthèse du modèle normal, remplissage de la liasse, audit de cohérence d'une balance ou d'un grand livre, interprétation des comptes. S'appuie sur la bibliothèque Houjja pour les textes."
+}
