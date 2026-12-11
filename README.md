@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/banniere.png" alt="maroc-revue-comptable : un dossier client en entrée ; revue par cycle, points à traiter, note de synthèse, demande de pièces, états CGNC et liasse en sortie. Installation avec Claude ou avec un GPT personnalisé dans ChatGPT."></p>
+<p align="center"><img src="assets/banniere.png" alt="maroc-revue-comptable : un dossier client en entrée ; revue par cycle, points à traiter, note de synthèse, demande de pièces, états CGNC en sortie ; liasse fiscale contrôlée tableau par tableau ; ratios sur deux exercices. Installation avec Claude ou avec un GPT personnalisé dans ChatGPT."></p>
 
 **Installer en une ligne** : ouvrez un terminal, collez cette commande (bouton copier à droite du bloc) et appuyez sur Entrée.
 
