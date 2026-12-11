@@ -328,6 +328,11 @@ def esg(bal: Balance, e: dict, gl: GrandLivre | None = None) -> dict:
             if n.startswith(DUR_DOUTE[cle]):
                 part = _part_durable(c.numero, gl)
                 if part is None:
+                    # sans grand livre : si une seule famille de provisions a bougé, elle tranche
+                    mv = lambda pref: sum(x.md + x.mc for x in bal if chiffres(x.numero).startswith(pref))
+                    dur, circ = mv(("13", "15", "29")), mv(("39", "45", "59"))
+                    part = 0.0 if (circ and not dur) else 1.0 if (dur and not circ) else None
+                if part is None:
                     part = 1.0
                     notes.append(f"{c.numero} {c.libelle} : caractère durable ou circulant non déterminable, "
                                  "retenu comme durable dans la CAF.")

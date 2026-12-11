@@ -3,7 +3,7 @@
 
   python cgnc.py inspecter FICHIER                 disposition reconnue (colonnes, journaux)
   python cgnc.py etats   --balance B | --gl G  [--balance-n1 B1] [--sortie X.xlsx]
-  python cgnc.py audit   --balance B et/ou --gl G  [--sortie X.xlsx]
+  python cgnc.py audit   --balance B et/ou --gl G  [--balance-n1 B1] [--sortie X.xlsx]
   python cgnc.py liasse  --balance B | --gl G  --modele LIASSE.xlsm --sortie COPIE.xlsm [--balance-n1 B1]
   python cgnc.py compte  3421 [6147 ...]           rattachement d'un compte au plan CGNC
 """
@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cgnc_lib import audit as A  # noqa: E402
 from cgnc_lib import etats as E  # noqa: E402
+from cgnc_lib import fiscal as F  # noqa: E402
 from cgnc_lib import lecture as L  # noqa: E402
 from cgnc_lib import plan as P  # noqa: E402
 
@@ -114,7 +115,7 @@ def cmd_etats(a):
     from cgnc_lib.sortie import ecrire_etats
     bal, gl, bal_f, b1, e, e1, cpc_prec, es, es1, tf, ctl, notes = _etats(a)
     sortie = a.sortie or "etats_de_synthese.xlsx"
-    ecrire_etats(sortie, a.societe, a.exercice, e, e1, cpc_prec, es, es1, tf, ctl, bal, notes)
+    ecrire_etats(sortie, a.societe, a.exercice, e, e1, cpc_prec, es, es1, tf, ctl, bal, notes, b1)
     m = e["masses"]
     print(json.dumps({
         "fichier": os.path.abspath(sortie), "comptes": len(bal.comptes),
@@ -133,10 +134,16 @@ def cmd_audit(a):
     if gl is not None:
         for c in travail.comptes.values():
             c.libelle = c.libelle or gl.libelles.get(c.numero, "") or P.rattacher(c.numero)[1]
-    constats, risques = A.auditer(travail, gl, bal_f if gl is not None else None)
+    b1 = L.lire_balance(a.balance_n1, a.feuille_n1, _cols(a.colonnes_n1), None) if a.balance_n1 else None
+    constats, risques = A.auditer(travail, gl, bal_f if gl is not None else None, b1)
+    fiscaux = F.risques_fiscaux(travail)
+    ctl_f = F.controles_fiscaux(travail, a.exercice, gl, b1)
+    ech = F.echeancier(a.exercice, -travail.somme(("711", "712")))
     sortie = a.sortie or "audit_cgnc.xlsx"
-    ecrire_audit(sortie, a.societe, a.exercice, constats, risques, gl.journaux if gl else None)
+    ecrire_audit(sortie, a.societe, a.exercice, constats, risques, gl.journaux if gl else None, fiscaux, ctl_f, ech,
+                 travail, b1)
     print(json.dumps({"fichier": os.path.abspath(sortie), "constats": constats, "risques": risques,
+                      "controles_fiscaux": ctl_f, "risques_fiscaux": len(fiscaux),
                       "journaux": gl.journaux if gl else None}, ensure_ascii=False, indent=1, default=str))
 
 
@@ -166,6 +173,9 @@ def cmd_compte(a):
         if regles:
             r = max(regles, key=lambda r: max(len(p) for p in r["prefixes"] if ch.startswith(p)))
             d["risque_par_nature"] = {k: r[k] for k in ("niveau", "risque", "diligence", "houjja")}
+        d["fiscalite_cgi_2026"] = [{**{k: r[k] for k in ("impot", "fait", "risque", "declarations", "articles")},
+                                    "retenu_si": F.CONDITIONS[r["condition"]]}
+                                   for r in F.regles_du_compte(ch)]
         out.append(d)
     print(json.dumps(out, ensure_ascii=False, indent=1))
 

@@ -31,7 +31,9 @@ Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"` (Python 3 et `openpyxl
 
 ## Ce que contient le classeur d'états
 
-Bilan Actif, Bilan Passif, CPC, ESG (TFR et CAF), TF, Contrôles, Affectation (chaque compte, sa ligne, sa colonne, son montant), Reclassements, Balance N au format liasse. L'ETIC n'est pas produit.
+Sommaire (chiffres clés N / N-1, points à retenir), Bilan Actif, Bilan Passif, CPC, ESG (TFR et CAF), Tableau de financement, Revue analytique (variations des postes, des soldes de gestion et des ratios), Variations par compte, Contrôles, Affectation des comptes (chaque compte, sa ligne, sa colonne, son montant), Reclassements, Balance N et Balance N-1 au format liasse. L'ETIC n'est pas produit.
+
+Revue analytique : une variation est signalée « À expliquer » à partir de 20 % en valeur relative, « Nouveau » ou « Disparu » si le poste n'a de solde que sur un exercice, « Sens inversé » si le solde change de signe. Aucun seuil en montant. La dernière colonne est laissée à l'auditeur pour l'explication obtenue. Pour commenter, appuie-toi sur les comptes de la feuille « Variations par compte ».
 
 ## Règles appliquées (à connaître pour répondre aux questions)
 

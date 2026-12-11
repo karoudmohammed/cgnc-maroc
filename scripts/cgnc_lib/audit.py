@@ -15,6 +15,11 @@ from .lecture import TOL, Balance, GrandLivre, norm
 from .plan import _DATA, chiffres, exercices_anterieurs, intitule, rattacher, sens_normal
 
 
+def fr(x: float) -> str:
+    """Montant au format français : 12 345,67."""
+    return f"{x:,.2f}".replace(",", "\u202f").replace(".", ",")
+
+
 def _liste(comptes, n=12) -> str:
     comptes = list(comptes)
     s = ", ".join(comptes[:n])
@@ -35,7 +40,50 @@ def charger_risques() -> list[dict]:
     return regles
 
 
-def risques_par_nature(bal: Balance) -> list[dict]:
+def lien_exercice_precedent(numero: str, ouv: float | None, md: float, mc: float, net: float) -> tuple[float | None, str]:
+    """Part du solde de clôture (débit +) qui vient de l'exercice précédent, et phrase d'explication.
+
+    Estimation par apurement chronologique : les mouvements qui réduisent le solde apurent
+    d'abord le solde d'ouverture (premier entré, premier apuré)."""
+    n = chiffres(numero)
+    cl = n[:1]
+    if cl in ("6", "7"):
+        if ouv and abs(ouv) >= 0.005:
+            return net, "Anomalie : compte de gestion repris à l'ouverture"
+        if exercices_anterieurs(n):
+            return net, "Oui, par nature : charge ou produit d'un exercice antérieur"
+        return 0.0, "Non : compte de gestion de l'exercice"
+    if cl not in ("1", "2", "3", "4", "5"):
+        return None, "Hors bilan"
+    if ouv is None:
+        return None, "Inconnu : solde d'ouverture non fourni"
+    if abs(ouv) < 0.005:
+        return 0.0, "Non : solde né dans l'exercice" if abs(net) >= 0.005 else "Compte soldé"
+    if abs(net) < 0.005:
+        return 0.0, "Non : solde N-1 apuré, compte soldé"
+    if (ouv > 0) != (net > 0):
+        return 0.0, "Non : solde N-1 apuré, solde de sens inverse formé dans l'exercice"
+    if md < 0.005 and mc < 0.005:
+        return net, "Oui : solde repris de N-1 sans aucun mouvement dans l'exercice"
+    reste = abs(ouv) - (mc if ouv > 0 else md)
+    if reste < 0.005:
+        return 0.0, "Non : solde N-1 apuré, solde formé dans l'exercice"
+    part = round(min(reste, abs(net)) * (1 if net > 0 else -1), 2)
+    if abs(part) >= abs(net) - 0.005:
+        return part, "Oui : solde entièrement antérieur (le solde N-1 n'a été apuré qu'en partie)"
+    return part, f"En partie : {fr(abs(part))} viennent de N-1 et ne sont pas apurés"
+
+
+def _ouverture(c, bal: Balance, bal_n1: Balance | None) -> float | None:
+    if bal.ouverture_connue:
+        return c.net_ouv
+    if bal_n1 is not None:
+        x = bal_n1.comptes.get(c.numero)
+        return x.net if x else 0.0
+    return None
+
+
+def risques_par_nature(bal: Balance, bal_n1: Balance | None = None) -> list[dict]:
     regles = charger_risques()
     out = []
     lies = re.compile(r"\b(hq|holding|groupe|group|filiale|maison mere|siege|associe|actionnaire|gerant|intercompany|interco)\b")
@@ -48,7 +96,12 @@ def risques_par_nature(bal: Balance) -> list[dict]:
             for p in r["prefixes"]:
                 if n.startswith(p) and len(p) > longueur:
                     meilleur, longueur = r, len(p)
-        base = {"compte": c.numero, "libelle": c.libelle or rattacher(n)[1], "solde": c.net, "md": c.md, "mc": c.mc}
+        ouv = _ouverture(c, bal, bal_n1)
+        n1 = bal_n1.comptes.get(c.numero) if bal_n1 is not None else None
+        part, lien = lien_exercice_precedent(c.numero, ouv, c.md, c.mc, c.net)
+        base = {"compte": c.numero, "libelle": c.libelle or rattacher(n)[1], "solde": c.net, "md": c.md, "mc": c.mc,
+                "ouverture": ouv, "solde_n1": (n1.net if n1 else (0.0 if bal_n1 is not None else None)),
+                "part_n1": part, "lien_n1": lien}
         if meilleur:
             out.append({**base, **{k: meilleur[k] for k in ("niveau", "risque", "diligence", "houjja")}})
         if n[:1] in ("6", "7") and exercices_anterieurs(n):
@@ -64,7 +117,8 @@ def risques_par_nature(bal: Balance) -> list[dict]:
     return out
 
 
-def auditer(bal: Balance, gl: GrandLivre | None = None, bal_ref: Balance | None = None) -> tuple[list[dict], list[dict]]:
+def auditer(bal: Balance, gl: GrandLivre | None = None, bal_ref: Balance | None = None,
+            bal_n1: Balance | None = None) -> tuple[list[dict], list[dict]]:
     """`bal` : balance auditée (lue ou reconstituée du grand livre). `bal_ref` : balance fournie
     en plus du grand livre, pour la concordance des deux documents."""
     K: list[dict] = []
@@ -204,9 +258,52 @@ def auditer(bal: Balance, gl: GrandLivre | None = None, bal_ref: Balance | None 
         constat("C23", "attention", "Comptes dont le poste n'existe pas dans le modèle normal : classés par défaut dans les états",
                 _liste(f"{n} {l}" for n, l, *_ in e["defauts"]))
 
+    # --- C24 continuité : clôture N-1 = ouverture N
+    if bal_n1 is not None and bal.ouverture_connue:
+        ecarts = []
+        for num in sorted(set(bal.comptes) | set(bal_n1.comptes)):
+            n = chiffres(num)
+            if n[:1] not in ("1", "2", "3", "4", "5") or n[:2] == "11":
+                continue
+            a, b = bal_n1.comptes.get(num), bal.comptes.get(num)
+            if abs((a.net if a else 0) - (b.net_ouv if b else 0)) > TOL:
+                ecarts.append(f"{num} (N-1 {(a.net if a else 0):,.2f} / ouverture {(b.net_ouv if b else 0):,.2f})")
+        if ecarts:
+            constat("C24", "anomalie", "Soldes d'ouverture différents des soldes de clôture de la balance N-1",
+                    _liste(ecarts, 15), houjja="principe d'intangibilité du bilan d'ouverture")
+        res_n1 = -bal_n1.somme(("6", "7"))
+        cp_n1 = -bal_n1.somme("11") + res_n1
+        cp_ouv = -bal.somme("11", "net_ouv")
+        if abs(cp_n1 - cp_ouv) > TOL:
+            constat("C24", "attention", f"Capitaux propres d'ouverture ({fr(cp_ouv)}) différents des capitaux propres de "
+                    f"clôture N-1 résultat compris ({fr(cp_n1)}) : distribution ou affectation passée en à-nouveaux ?",
+                    "classe 11", cp_ouv - cp_n1)
+        elif not ecarts:
+            constat("C24", "information", "Les soldes d'ouverture reprennent exactement la balance N-1 "
+                    f"(résultat N-1 de {fr(res_n1)} porté en capitaux propres)")
+
+    # --- C25 sans grand livre : charges créditées, produits débités, d'après les mouvements de la balance
+    if gl is None:
+        if not bal.mouvements_estimes:
+            inv = {}
+            for x in comptes:
+                n = chiffres(x.numero)
+                if n[:1] not in ("6", "7") or sens_normal(n) == "X":
+                    continue
+                m = x.mc if sens_normal(n) == "D" else x.md
+                if m > TOL:
+                    inv[x.numero] = m
+            if inv:
+                constat("C25", "attention", "Comptes de gestion mouvementés en sens inverse d'après la balance (charges "
+                        "créditées, produits débités) : annulations, avoirs, extournes ou reprises passées par le compte "
+                        "de charge. À justifier par les écritures",
+                        _liste(f"{c} ({fr(m)})" for c, m in sorted(inv.items())), sum(inv.values()))
+        constat("C26", "information", "Grand livre non fourni : les contrôles par écriture n'ont pas été réalisés "
+                "(concordance grand livre / balance, équilibre des journaux et des écritures, caisse créditrice en cours "
+                "d'exercice, écritures en double, paiements en espèces)")
     if gl is not None:
         _auditer_gl(gl, bal, constat)
-    return K, risques_par_nature(bal)
+    return K, risques_par_nature(bal, bal_n1)
 
 
 def _auditer_gl(gl: GrandLivre, bal: Balance, constat) -> None:
