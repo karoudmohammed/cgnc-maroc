@@ -1,4 +1,4 @@
-"""Réglages du plugin lus dans data/ : seuils des tests, éditions des textes, jours fériés, version."""
+"""Réglages lus dans data/ : seuils des tests, éditions des textes, jours fériés, version."""
 from __future__ import annotations
 
 import datetime as dt
@@ -47,6 +47,21 @@ def remplacer_seuils(chemin: str) -> None:
         if v != base[k]:
             _modifies[k] = (base[k], v)
             base[k] = v
+
+
+def appliquer_seuils_secteur(valeurs: dict) -> None:
+    """Seuils propres au secteur : appliqués sauf pour les clés déjà fixées par la mission."""
+    base = seuils()
+    for k, v in valeurs.items():
+        if k in base and k not in _modifies and v != base[k]:
+            _modifies[k] = (base[k], v)
+            base[k] = v
+
+
+def reinitialiser() -> None:
+    global _seuils
+    _seuils = None
+    _modifies.clear()
 
 
 def seuils_modifies() -> dict:
@@ -101,6 +116,6 @@ def alerte_edition(annee: int | None) -> str:
     except ValueError:
         return ""
     if annee and ed and annee > ed:
-        return (f"Les règles fiscales du plugin ont été lues dans l'édition {ed} du CGI ; l'exercice audité est {annee}. "
-                f"Vérifiez dans Houjja les changements des lois de finances {ed + 1} à {annee} avant de conclure sur un risque fiscal.")
+        return (f"Les références fiscales renvoient au Code général des impôts, édition {ed}, alors que l'exercice revu est {annee} : "
+                f"vérifiez les changements apportés par les lois de finances {ed + 1} à {annee} avant de conclure sur un point fiscal.")
     return ""

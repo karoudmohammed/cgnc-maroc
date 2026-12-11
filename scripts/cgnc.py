@@ -6,6 +6,8 @@
   python cgnc.py audit   --balance B et/ou --gl G  [--balance-n1 B1] [--sortie X.xlsx]
   python cgnc.py liasse  --balance B | --gl G  --modele LIASSE.xlsm --sortie COPIE.xlsm [--balance-n1 B1]
   python cgnc.py compte  3421 [6147 ...]           rattachement d'un compte au plan CGNC
+  python cgnc.py tendance --balance B1 --balance B2 [...] --exercices 2023,2024  évolution sur plusieurs exercices
+  python cgnc.py dossier creer|etat|lancer CHEMIN  dossier de mission : arborescence, inventaire, revue complète
 """
 from __future__ import annotations
 
@@ -139,8 +141,16 @@ def cmd_etats(a):
         "notes": notes}, ensure_ascii=False, indent=1))
 
 
-def cmd_audit(a):
+def executer_audit(a, sortie: str, note: str | None = None, demandes: str | None = None) -> dict:
+    """Revue complète : classeur, et si demandé note de synthèse (.docx) et demande de pièces pour le client."""
+    import datetime as dt
+    from cgnc_lib import classeur as K
+    from cgnc_lib import reglages as R
+    from cgnc_lib import revue as RV
     from cgnc_lib.sortie import ecrire_audit
+    R.reinitialiser()
+    if getattr(a, "seuils", None):
+        R.remplacer_seuils(a.seuils)
     bal, gl, bal_f = charger(a)
     travail = L.balance_depuis_gl(gl) if gl is not None else bal
     if gl is not None:
@@ -151,36 +161,69 @@ def cmd_audit(a):
     fiscaux = F.risques_fiscaux(travail)
     ctl_f = F.controles_fiscaux(travail, a.exercice, gl, b1)
     ech = F.echeancier(a.exercice, -travail.somme(("711", "712")))
-    sortie = a.sortie or "audit_cgnc.xlsx"
-    prof = anom = None
-    from cgnc_lib import reglages as R
-    import datetime as dt
-    if a.seuils:
-        R.remplacer_seuils(a.seuils)
+    suivi_chemin = getattr(a, "suivi", None) or getattr(a, "revues", None)
+    suivi = K.lire_suivi(suivi_chemin) if suivi_chemin else None
+    prof = anom = revue = None
+    secteur = ""
+    releves = []
     if gl is not None:
         from cgnc_lib import grand_livre as GL
-        revues = GL.lire_revues(a.revues) if a.revues else None
-        gl1 = L.lire_grand_livre(a.gl_n1, a.feuille_gl_n1) if a.gl_n1 else None
+        revues = GL.lire_revues(suivi_chemin) if suivi_chemin else None
+        gl1 = L.lire_grand_livre(a.gl_n1, a.feuille_gl_n1) if getattr(a, "gl_n1", None) else None
+        secteur = getattr(a, "secteur", "") or GL.deviner_secteur(gl)
+        R.appliquer_seuils_secteur(GL.seuils_secteur(secteur))
         prof = GL.profil(gl, a.exercice)
-        anom = GL.anomalies(gl, travail, a.exercice, a.secteur, revues, gl1)
+        anom = GL.anomalies(gl, travail, a.exercice, getattr(a, "secteur", ""), revues, gl1)
+        releves = [(os.path.basename(x), RV.lire_releve(x)) for x in (getattr(a, "releve", None) or [])]
+        decl = RV.lire_declarations_tva(a.declarations_tva) if getattr(a, "declarations_tva", None) else None
+        revue = RV.revue_complete(gl, travail, anom["periode"], anom, releves or None, getattr(a, "compte_banque", "") or "", decl)
     annee = anom["annee"] if anom else (int(a.exercice[-4:]) if a.exercice[-4:].isdigit() else None)
+    exercice = a.exercice or (str(annee) if annee else "")
     fichiers = [(lib, ch) for lib, ch in (("Grand livre", a.gl), ("Balance", a.balance), ("Balance N-1", a.balance_n1),
-                                          ("Grand livre N-1", a.gl_n1), ("Décisions reprises de", a.revues),
-                                          ("Réglages de la mission", a.seuils)) if ch]
+                                          ("Grand livre N-1", getattr(a, "gl_n1", None)),
+                                          ("Déclarations de TVA", getattr(a, "declarations_tva", None)),
+                                          ("Revue précédente", suivi_chemin), ("Réglages de la mission", getattr(a, "seuils", None))) if ch]
+    fichiers += [("Relevé bancaire", x) for x in (getattr(a, "releve", None) or [])]
     trace = {"version": R.version(), "date": dt.datetime.now().strftime("%d/%m/%Y %H:%M"),
              "fichiers": [{"role": lib, "nom": os.path.basename(ch), "taille": os.path.getsize(ch), "sha256": R.empreinte(ch)}
                           for lib, ch in fichiers],
-             "options": {k: v for k, v in vars(a).items() if v not in (None, "", False) and k not in ("f", "cmd")
-                         and k not in ("gl", "balance", "balance_n1", "gl_n1", "revues", "seuils", "sortie")},
-             "secteur": (anom["secteur"] + (" (déduit du grand livre)" if anom["secteur_devine"] else " (indiqué)")) if anom else "",
+             "options": {k: v for k, v in vars(a).items() if v not in (None, "", False, []) and k not in ("f", "cmd")
+                         and k not in ("gl", "balance", "balance_n1", "gl_n1", "revues", "suivi", "seuils", "sortie", "releve",
+                                       "declarations_tva", "note", "demandes")},
+             "secteur": (anom["secteur"] + (" (d'après le grand livre)" if anom["secteur_devine"] else "")) if anom else "",
              "periode": f"du {anom['periode'][0]:%d/%m/%Y} au {anom['periode'][1]:%d/%m/%Y}" if anom and anom.get("periode") else "",
              "lecture": gl.notes if gl is not None else [],
              "seuils_modifies": {k: {"valeur_du_plugin": v[0], "valeur_de_la_mission": v[1]} for k, v in R.seuils_modifies().items()},
              "referentiel": R.referentiel(), "empreintes_des_regles": R.empreintes_referentiels(),
              "alerte_edition": R.alerte_edition(annee),
              "decisions_reprises": anom["revues"] if anom else 0}
-    ecrire_audit(sortie, a.societe, a.exercice, constats, risques, gl.journaux if gl else None, fiscaux, ctl_f, ech,
-                 travail, b1, prof, anom, trace)
+    limites = []
+    if gl is None:
+        limites.append("Grand livre non fourni : les écritures, la TVA, la paie, l'ancienneté des tiers, les parties liées et les "
+                       "immobilisations n'ont pas été examinées.")
+    elif any(t["ref"] == "A0" for t in anom["tests"]):
+        limites.append("Le grand livre fourni est partiel : les contrôles qui lisent une écriture entière n'ont pas été faits.")
+    if gl is not None and not releves:
+        limites.append("Relevés bancaires non fournis : les soldes de banque ne sont pas rapprochés.")
+    if gl is not None and not getattr(a, "declarations_tva", None):
+        limites.append("Déclarations de TVA non fournies : la TVA comptabilisée n'est pas rapprochée de la TVA déclarée.")
+    if b1 is None:
+        limites.append("Balance de l'exercice précédent non fournie : le comparatif repose sur les soldes d'ouverture.")
+    notes_sect = []
+    if secteur:
+        from cgnc_lib import grand_livre as GL
+        notes_sect = GL.notes_secteur(secteur)
+    res = ecrire_audit(sortie, a.societe, exercice, constats, risques, gl.journaux if gl else None, fiscaux, ctl_f, ech,
+                       travail, b1, prof, anom, trace, revue, suivi, notes_sect, limites)
+    props = (revue or {}).get("propositions", [])
+    dems = (revue or {}).get("demandes", [])
+    if note:
+        from cgnc_lib.note import ecrire_note
+        ecrire_note(note, a.societe, exercice, trace["periode"], trace["fichiers"], res["points"], res["chiffres_cles"], props,
+                    res["total_propositions"], dems, notes_sect, ([trace["alerte_edition"]] if trace["alerte_edition"] else []) + limites,
+                    (suivi or {}).get("points"))
+    if demandes:
+        K.ecrire_demande_client(demandes, a.societe, exercice, dems)
     resume_gl = None
     if anom is not None:
         resume_gl = {"regroupement": anom["mode"], "secteur": trace["secteur"], "periode": trace["periode"],
@@ -190,11 +233,94 @@ def cmd_audit(a):
                      "prioritaires": [{k: e[k] for k in ("score", "journal", "piece", "date", "montant", "detail")}
                                       for e in anom["ecritures"][:15] if not e["revue"]],
                      "benford": prof["benford"].get("conclusion")}
-    print(json.dumps({"fichier": os.path.abspath(sortie), "constats": constats, "risques": risques,
-                      "controles_fiscaux": ctl_f, "risques_fiscaux": len(fiscaux),
-                      "journaux": gl.journaux if gl else None, "grand_livre": resume_gl,
-                      "tracabilite": {k: trace[k] for k in ("version", "date", "fichiers", "seuils_modifies", "alerte_edition")}},
-                     ensure_ascii=False, indent=1, default=str))
+    pts = res["points"]
+    return {"fichier": os.path.abspath(sortie), "note": os.path.abspath(note) if note else None,
+            "demande_de_pieces": os.path.abspath(demandes) if demandes else None,
+            "points": {"total": len(pts), **{g: sum(1 for p in pts if p["gravite"] == g) for g in ("anomalie", "attention", "information")},
+                       "par_cycle": {c: sum(1 for p in pts if p["cycle"] == c) for c in K.CYCLES if any(p["cycle"] == c for p in pts)},
+                       "anomalies": [{k: p[k] for k in ("numero", "cycle", "ref", "point", "montant")} for p in pts if p["gravite"] == "anomalie"][:25]},
+            "pieces_a_demander": len(dems), "ecritures_proposees": len(props), "effet_propositions": res["total_propositions"],
+            "notes_secteur": notes_sect, "limites": limites, "constats": constats, "risques": risques,
+            "controles_fiscaux": ctl_f, "risques_fiscaux": len(fiscaux), "journaux": gl.journaux if gl else None,
+            "grand_livre": resume_gl,
+            "tracabilite": {k: trace[k] for k in ("version", "date", "fichiers", "seuils_modifies", "alerte_edition")}}
+
+
+def cmd_audit(a):
+    out = executer_audit(a, a.sortie or "audit_cgnc.xlsx", a.note, a.demandes)
+    print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+
+
+def cmd_tendance(a):
+    from cgnc_lib import tendance as T
+    if len(a.balance) < 2:
+        raise SystemExit("Indiquez au moins deux balances (--balance, une par exercice, de la plus ancienne à la plus récente).")
+    annees = a.exercices.split(",") if a.exercices else [f"Exercice {i + 1}" for i in range(len(a.balance))]
+    if len(annees) != len(a.balance):
+        raise SystemExit("Autant d'exercices (--exercices) que de balances, dans le même ordre.")
+    res = [T.calculer(L.lire_balance(b)) for b in a.balance]
+    sortie = a.sortie or "evolution.xlsx"
+    sig = T.ecrire_tendance(sortie, a.societe, annees, res)
+    print(json.dumps({"fichier": os.path.abspath(sortie), "exercices": annees,
+                      "chiffres": {lib: [r["chiffres"][i] for r in res] for i, (lib, _) in enumerate(T.CHIFFRES)},
+                      "tendances": sig}, ensure_ascii=False, indent=1, default=str))
+
+
+def cmd_dossier(a):
+    import argparse as ap
+    from cgnc_lib import dossier as D
+    if a.action == "creer":
+        out = D.creer(a.chemin, a.societe, a.exercice, a.secteur)
+        out["inventaire"].pop("_chemins", None)
+        print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+        return
+    inv = D.etat(a.chemin)
+    ch = inv.pop("_chemins")
+    if a.action == "etat":
+        print(json.dumps(inv, ensure_ascii=False, indent=1, default=str))
+        return
+    if not inv["pret"]:
+        print(json.dumps({**inv, "revue": "non lancée : il faut au moins la balance ou le grand livre"}, ensure_ascii=False, indent=1))
+        return
+    fiche = inv["fiche"]
+    trav = os.path.join(a.chemin, D.TRAVAUX)
+    noms = {"classeur": "Revue des comptes.xlsx", "note": "Note de synthèse.docx", "demandes": "Demande de pièces.xlsx",
+            "etats": "États de synthèse.xlsx", "liasse": "Liasse remplie.xlsm"}
+    precedent = os.path.join(trav, noms["classeur"])
+    archives = D.archiver(a.chemin, list(noms.values()))
+    suivi = None
+    if os.path.exists(precedent):
+        suivi = os.path.join(a.chemin, archives[0]) if archives else precedent
+    seuils = os.path.join(a.chemin, "Réglages de la mission.txt")
+    ns = ap.Namespace(balance=ch["balance"][0] if ch["balance"] else None, gl=ch["grand livre"][0] if ch["grand livre"] else None,
+                      balance_n1=ch["balance N-1"][0] if ch["balance N-1"] else None,
+                      gl_n1=ch["grand livre N-1"][0] if ch["grand livre N-1"] else None, feuille=None, feuille_gl=None,
+                      feuille_n1=None, feuille_gl_n1=None, colonnes=None, colonnes_gl=None, colonnes_n1=None, entete=None,
+                      entete_gl=None, journal_an=None, societe=fiche.get("societe", ""), exercice=fiche.get("exercice", ""),
+                      secteur=fiche.get("secteur", ""), seuils=seuils if os.path.exists(seuils) else None, suivi=suivi, revues=None,
+                      releve=ch["relevés"], compte_banque=fiche.get("compte_banque", ""),
+                      declarations_tva=ch["déclarations TVA"][0] if ch["déclarations TVA"] else None)
+    out = {"inventaire": inv, "versions_archivees": archives}
+    revue = executer_audit(ns, os.path.join(trav, noms["classeur"]), os.path.join(trav, noms["note"]), os.path.join(trav, noms["demandes"]))
+    out["revue"] = {k: revue[k] for k in ("fichier", "note", "demande_de_pieces", "points", "pieces_a_demander", "ecritures_proposees",
+                                          "effet_propositions", "notes_secteur", "limites", "tracabilite")}
+    out["revue"]["grand_livre"] = revue["grand_livre"] and {k: revue["grand_livre"][k] for k in ("secteur", "periode", "ecritures_a_examiner",
+                                                                                              "decisions_reprises", "prioritaires")}
+    if not ns.exercice and revue["grand_livre"] and revue["grand_livre"]["periode"]:
+        ns.exercice = revue["grand_livre"]["periode"][-4:]
+    from cgnc_lib.sortie import ecrire_etats
+    bal, gl, bal_f, b1, e, e1, cpc_prec, es, es1, tf, ctl, notes = _etats(ns)
+    ecrire_etats(os.path.join(trav, noms["etats"]), ns.societe, ns.exercice, e, e1, cpc_prec, es, es1, tf, ctl, bal, notes, b1)
+    out["etats"] = {"fichier": os.path.abspath(os.path.join(trav, noms["etats"])),
+                    "controles_en_ecart": [l for l, x, y in ctl if abs(x - y) > 0.01]}
+    if ch["modèle de liasse"]:
+        try:
+            from cgnc_lib.liasse import remplir
+            out["liasse"] = {"message": remplir(ch["modèle de liasse"][0], os.path.join(trav, noms["liasse"]), bal, b1),
+                             "fichier": os.path.abspath(os.path.join(trav, noms["liasse"]))}
+        except BaseException as x:  # Excel absent ou modèle illisible : la revue reste valable
+            out["liasse"] = {"erreur": str(x)}
+    print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
 
 
 def cmd_liasse(a):
@@ -262,7 +388,19 @@ def main():
             s.add_argument("--revues", help="classeur d'audit précédent dont la colonne « Décision du réviseur » est reprise")
             s.add_argument("--gl-n1", dest="gl_n1", help="grand livre de l'exercice précédent, pour la comparaison")
             s.add_argument("--feuille-gl-n1", dest="feuille_gl_n1")
+            s.add_argument("--suivi", help="classeur de revue précédent : réponses, statuts et décisions repris")
+            s.add_argument("--releve", action="append", help="relevé bancaire (Excel ou CSV) ; répétez l'option par compte")
+            s.add_argument("--compte-banque", dest="compte_banque", default="", help="compte 514 à rapprocher")
+            s.add_argument("--declarations-tva", dest="declarations_tva", help="tableau des déclarations de TVA déposées")
+            s.add_argument("--note", help="note de synthèse à écrire (.docx)")
+            s.add_argument("--demandes", help="demande de pièces à envoyer au client (.xlsx)")
     s = sp.add_parser("compte"); s.add_argument("numeros", nargs="+"); s.set_defaults(f=cmd_compte)
+    s = sp.add_parser("tendance"); s.add_argument("--balance", action="append", required=True)
+    s.add_argument("--exercices", help="ex. 2022,2023,2024"); s.add_argument("--societe", default=""); s.add_argument("--sortie")
+    s.set_defaults(f=cmd_tendance)
+    s = sp.add_parser("dossier"); s.add_argument("action", choices=["creer", "etat", "lancer"]); s.add_argument("chemin")
+    s.add_argument("--societe", default=""); s.add_argument("--exercice", default=""); s.add_argument("--secteur", default="")
+    s.set_defaults(f=cmd_dossier)
     a = p.parse_args()
     if a.cmd == "liasse" and not a.sortie:
         raise SystemExit("Indiquez --sortie pour la copie remplie de la liasse.")

@@ -5,6 +5,9 @@
 # Format : secteur|puis les six champs de comportement_comptes.txt.
 # Le secteur est choisi avec --secteur, ou déduit du grand livre (voir « @detection »).
 # @detection secteur|préfixes de comptes|part minimale de leurs débits dans les débits de la classe 6
+# @note secteur|point d'attention propre au secteur, repris dans la synthèse et la note (citer le texte lu)
+# @seuil secteur|clé de data/seuils.txt|valeur propre au secteur (un réglage de mission l'emporte)
+# Un secteur sans règle de comptes (agricole, association) se choisit avec --secteur ou dans la fiche du dossier.
 @detection immobilier|313|0.3
 
 immobilier|1481|C|51,55,1481,2,4481,441,313|Emprunt encaissé, consolidé ou décaissé directement au fournisseur (crédit promoteur)|Emprunt constaté sans encaissement ni immobilisation financée|usage
@@ -14,3 +17,16 @@ immobilier|6|D|441,448,51,55,349,6,4463,3463,4417,4432,443,444,445,343,1486,3455
 immobilier|713|C|3,6|Variation des stocks de produits : stock final, ou coûts incorporés aux en-cours (promotion immobilière)|Variation contre un compte qui n'est pas un stock|fiche 6114 par analogie
 immobilier|313|D|713,313,6,441,448,4417,51,148,2,4457|Produits en cours : coûts incorporés par la variation de stocks ou directement (inventaire permanent, promotion immobilière), y compris la TVA due sur livraison à soi-même|En-cours augmenté par un compte inattendu|fiche 6114 par analogie et usage (promotion immobilière)
 immobilier|313|C|713,313,7,6|En-cours sortis par la variation de stocks ou à la livraison|En-cours diminué sans variation de stocks ni vente : sortie à justifier|usage (promotion immobilière)
+
+# ------------------------------------------------------------------ promotion immobilière
+@note immobilier|Stocks de programmes : les charges incorporées aux en-cours (313) sont à justifier programme par programme, et les sorties d'en-cours à rapprocher des ventes de l'exercice.
+
+# ------------------------------------------------------------------ exploitation agricole
+@note agricole|Revenus agricoles exonérés d'IS et d'IR tant que le chiffre d'affaires annuel reste inférieur à 5 000 000 DH ; après un dépassement, l'exonération ne revient qu'au terme de trois exercices consécutifs sous ce seuil (CGI art. 6-I-A-29°, 47-I).
+@note agricole|TVA : l'exclusion des achats de plus de 5 000 DH par jour et par fournisseur réglés en espèces ne vise pas les animaux vivants ni les produits agricoles non transformés (CGI art. 106-II). Les paiements en espèces de ces achats restent signalés : vérifiez la nature du produit avant de conclure.
+
+# ------------------------------------------------------------------ association
+@note association|L'exonération d'IS couvre les seules opérations conformes à l'objet statutaire ; les établissements de vente ou de services de l'association restent imposables (CGI art. 6-I-A-1°).
+@note association|TVA : les prestations des associations reconnues d'utilité publique sont exonérées, sauf leurs opérations à caractère commercial, industriel ou de prestation de services (CGI art. 91-IV-2°).
+@note association|Plan comptable sectoriel des associations : vérifiez que les cotisations, dons et subventions sont classés selon ce plan et non au chiffre d'affaires.
+

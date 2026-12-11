@@ -1,6 +1,7 @@
 """Écriture des états de synthèse et du rapport d'audit dans des classeurs Excel lisibles."""
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from openpyxl import Workbook
@@ -131,7 +132,7 @@ def _sommaire(wb: Workbook, titre: str, societe: str, exercice: str, chiffres: l
     ws["A1"].font = TITRE
     ws["A2"] = f"{societe} — exercice {exercice}"
     ws["A2"].font = Font(name=POLICE, size=12, bold=True)
-    ws["A3"] = f"Établi le {datetime.now():%d/%m/%Y à %H:%M} avec le plugin maroc-revue-comptable. Montants en dirhams."
+    ws["A3"] = f"Établi le {datetime.now():%d/%m/%Y}. Montants en dirhams."
     ws["A3"].font = SOUS
     r = 5
     if chiffres:
@@ -497,77 +498,68 @@ def _ligne_var(f: Feuille, lib, a, b, st="", ret=0):
 def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict], risques: list[dict],
                  journaux: dict | None, fiscaux: list[dict] | None = None, ctl_fiscaux: list[dict] | None = None,
                  echeances: list[tuple] | None = None, bal=None, bal_n1=None, profil_gl: dict | None = None,
-                 anomalies_gl: dict | None = None, trace: dict | None = None) -> None:
+                 anomalies_gl: dict | None = None, trace: dict | None = None, revue: dict | None = None,
+                 suivi: dict | None = None, notes_secteur: list[str] | None = None, limites: list[str] | None = None) -> dict:
+    """Classeur de revue. Rend la liste unifiée des points et le total des écritures proposées (pour la note de synthèse)."""
+    from . import classeur as K
     wb = Workbook()
     wb.remove(wb.active)
-    sous = f"{societe} — exercice {exercice}"
-    ordre = {"anomalie": 0, "attention": 1, "information": 2}
+    sous = f"{societe} — exercice {exercice}".strip(" —")
+    suivi = suivi or {"points": {}, "propositions": {}}
+    liens = {}
+    if anomalies_gl is not None:
+        K.feuille_inhabituelles(wb, sous, anomalies_gl, liens)
+        K.feuille_statistiques(wb, sous, profil_gl, anomalies_gl, liens)
+    pts = K.points_unifies(constats, anomalies_gl, ctl_fiscaux, revue, liens)
+    demandes = (revue or {}).get("demandes", [])
+    props = (revue or {}).get("propositions", [])
 
-    f = Feuille(wb, "Incohérences", "Incohérences relevées au regard du CGNC", sous,
-                ["Réf.", "Gravité", "Constat", "Comptes ou écritures concernés", "Montant", "Piste de recherche dans Houjja"],
-                [7, 12, 62, 50, 16, 40], filtre=True, enroule=(2, 3, 5),
-                intro="Anomalie : erreur à corriger avant d'arrêter les comptes. À vérifier : point à justifier. "
-                      "Information : constat sans conséquence immédiate.")
-    for c in sorted(constats, key=lambda c: (ordre[c["gravite"]], c["ref"])):
-        lib, fond = GRAVITE[c["gravite"]]
-        f.ligne([c["ref"], lib, c["constat"], c.get("comptes", ""), _v(c.get("montant")), c.get("houjja", "")],
-                fonds={1: fond})
-    if not constats:
-        f.note("Aucune incohérence relevée.")
-    f.fin()
+    K.feuille_points(wb, sous, pts, suivi["points"])
+    K.feuille_demandes(wb, sous, demandes)
+    total_prop = K.feuille_propositions(wb, sous, props, suivi["propositions"])
+    if revue:
+        K.feuille_banque(wb, sous, revue.get("rapprochements", []))
+        K.feuille_tva(wb, sous, revue.get("tva", []))
+        K.feuille_paie(wb, sous, revue.get("paie", []))
+        K.feuille_agee(wb, sous, revue.get("balance_agee", []))
+        K.feuille_liees(wb, sous, revue.get("parties_liees"))
+        K.feuille_immos(wb, sous, revue.get("immobilisations", []))
 
     niv = {"élevé": 0, "moyen": 1, "faible": 2}
-    f = Feuille(wb, "Risques par nature", "Comptes à risque par nature", sous,
+    f = Feuille(wb, "Comptes sensibles", "Comptes sensibles par nature", sous,
                 ["Niveau", "Compte", "Intitulé", "Solde d'ouverture (débit +)", "Mouvements débit", "Mouvements crédit",
-                 "Solde de clôture (débit +)", "Solde N-1 (balance N-1)", "Part du solde venant de N-1", "Lien avec l'exercice précédent",
-                 "Nature du risque", "Diligence proposée", "Piste de recherche dans Houjja"],
-                [9, 14, 32, 16, 16, 16, 16, 16, 16, 34, 48, 48, 34], filtre=True, enroule=(2, 9, 10, 11, 12),
-                intro="Le niveau dépend de la nature du compte, jamais de son montant. « Part du solde venant de N-1 » : "
-                      "estimation qui suppose que les mouvements réduisant le solde apurent d'abord le solde d'ouverture. "
-                      "Un solde ancien non apuré mérite une justification (créance ou dette ancienne, compte d'attente).")
+                 "Solde de clôture (débit +)", "Solde N-1", "Part du solde venant de N-1", "Origine du solde",
+                 "Pourquoi ce compte est sensible", "Travail à faire"],
+                [9, 14, 32, 16, 16, 16, 16, 16, 14, 34, 50, 50], filtre=True, enroule=(2, 9, 10, 11),
+                intro="Le niveau tient à la nature du compte, pas à son montant : un petit solde sur un compte d'attente reste "
+                      "sensible. La part venant de N-1 suppose que les mouvements qui réduisent le solde apurent d'abord "
+                      "l'ancien solde.")
     for r in sorted(risques, key=lambda r: (niv[r["niveau"]], r["compte"])):
         lib, fond = NIVEAU[r["niveau"]]
         lien = r.get("lien_n1", "")
         f.ligne([lib, r["compte"], r["libelle"], _v(r.get("ouverture")), _v(r["md"]), _v(r["mc"]), _v(r["solde"]),
-                 _v(r.get("solde_n1")), _v(r.get("part_n1")), lien, r["risque"], r["diligence"], r["houjja"]],
-                fonds={0: fond, 9: "orange" if lien.startswith(("Oui", "En partie", "Anomalie")) else None})
+                 _v(r.get("solde_n1")), _v(r.get("part_n1")), lien, r["risque"], r["diligence"]],
+                fonds={0: fond, 9: "orange" if lien.startswith(("Oui", "En partie", "Anomalie")) else None}, formats={8: PCT})
     f.fin()
 
-    if fiscaux is not None:
-        f = Feuille(wb, "Risques fiscaux et juridiques", "Risques fiscaux et juridiques par compte — CGI 2026 et droit des affaires", sous,
-                    ["Compte", "Intitulé", "Mouvements débit", "Mouvements crédit", "Solde de clôture (débit +)", "Impôt ou domaine du droit",
-                     "Ce que le compte a enregistré", "Risque", "Déclarations, versements et formalités liés",
-                     "Textes (CGI 2026, lois)"],
-                    [12, 28, 15, 15, 15, 16, 40, 58, 46, 20], filtre=True, enroule=(1, 5, 6, 7, 8, 9),
-                    intro="Chaque compte est vu sous trois angles : ce qu'il a enregistré (comptable), l'impôt qu'il met en jeu "
-                          "(fiscal) et ce que la loi permet ou impose (juridique). Un compte n'apparaît ici que s'il porte "
-                          "réellement un risque : le risque est retenu "
-                          "seulement si le fait comptable qui le déclenche s'est produit (compte débité, crédité, solde "
-                          "débiteur ou créditeur), d'après le fonctionnement du compte dans le CGNC. Un compte absent "
-                          "(par exemple une réserve non mouvementée ou la banque) n'emporte pas de risque propre. Quand la loi "
-                          "interdit une opération, le risque juridique prime sur le traitement fiscal. Les textes cités "
-                          "(CGI édition 2026, lois sur les sociétés, code de commerce) viennent de la bibliothèque Houjja : "
-                          "relisez-les avant de conclure.")
+    if fiscaux:
+        f = Feuille(wb, "Fiscal et juridique par compte", "Incidences fiscales et juridiques par compte", sous,
+                    ["Compte", "Intitulé", "Mouvements débit", "Mouvements crédit", "Solde de clôture (débit +)", "Impôt ou domaine",
+                     "Ce que le compte a enregistré", "Risque", "Déclarations et formalités", "Textes"],
+                    [12, 28, 15, 15, 15, 16, 40, 58, 46, 22], filtre=True, enroule=(1, 5, 6, 7, 8, 9),
+                    intro="Un compte n'est repris que si l'opération qui crée le risque s'est produite (compte débité, crédité, "
+                          "solde débiteur ou créditeur). Quand la loi interdit une opération, la règle de droit l'emporte sur "
+                          "le traitement fiscal. Textes : Code général des impôts, édition 2026 ; lois sur les sociétés.")
         for r in fiscaux:
             f.ligne([r["compte"], r["libelle"], _v(r["md"]), _v(r["mc"]), _v(r["solde"]), r["impot"], r["fait"],
                      r["risque"], r["declarations"], r["articles"]])
         f.fin()
 
-    if ctl_fiscaux is not None:
-        f = Feuille(wb, "Contrôles fiscaux", "Contrôles fiscaux chiffrés", sous,
-                    ["Thème", "Constat", "Montant", "Base de calcul ou remarque", "Articles du CGI 2026", "Appréciation"],
-                    [24, 70, 17, 52, 20, 13], enroule=(1, 3),
-                    intro="Ordres de grandeur calculés à partir de la balance : ils ne remplacent pas la liasse fiscale ni "
-                          "le tableau de passage du résultat comptable au résultat fiscal.")
-        for c in ctl_fiscaux:
-            lib, fond = GRAVITE[c["gravite"]]
-            f.ligne([c["theme"], c["constat"], _v(c["montant"]), c["calcul"], c["articles"], lib], fonds={5: fond})
-
     if echeances:
         f = Feuille(wb, "Échéancier fiscal", "Déclarations et versements liés à l'exercice", sous,
-                    ["Déclaration ou versement", "Échéance", "Comptes concernés", "Articles du CGI 2026"],
+                    ["Déclaration ou versement", "Échéance", "Comptes concernés", "Textes"],
                     [70, 34, 34, 18], enroule=(0, 1, 2),
-                    intro="Échéances calculées pour un exercice clos le 31 décembre. Décalez-les si la clôture est différente.")
+                    intro="Échéances pour un exercice clos le 31 décembre ; décalez-les si la clôture est différente.")
         for d in echeances:
             f.ligne(list(d))
 
@@ -582,14 +574,11 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
                    "Solde de clôture (débit +)"]
         larg = [14, 34, 16, 16, 16, 16]
         if bal_n1 is not None:
-            entetes.append("Solde N-1 (balance N-1)")
+            entetes.append("Solde N-1")
             larg.append(16)
-        entetes += ["Part du solde venant de N-1", "Lien avec l'exercice précédent", "Risque par nature", "Impôts concernés"]
-        larg += [16, 34, 14, 34]
-        f = Feuille(wb, "Balance", "Balance auditée", sous, entetes, larg, filtre=True,
-                    enroule=(len(entetes) - 3, len(entetes) - 1),
-                    intro="Tous les comptes de la balance, avec leur lien à l'exercice précédent, leur niveau de risque "
-                          "par nature et les impôts qu'ils concernent.")
+        entetes += ["Part du solde venant de N-1", "Origine du solde", "Sensibilité", "Impôts concernés"]
+        larg += [14, 34, 12, 34]
+        f = Feuille(wb, "Balance", "Balance", sous, entetes, larg, filtre=True, enroule=(len(entetes) - 3, len(entetes) - 1))
         for c in bal:
             ouv = _ouverture(c, bal, bal_n1)
             part, lien = lien_exercice_precedent(c.numero, ouv, c.md, c.mc, c.net)
@@ -600,154 +589,112 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
             niveaux = par_compte.get(c.numero, [])
             ligne += [_v(part), lien, niveaux[0] if niveaux else "",
                       ", ".join(dict.fromkeys(r["impot"] for r in regles_du_compte(c.numero, regles, c, ctx)))]
-            f.ligne(ligne, fonds={len(ligne) - 2: NIVEAU[niveaux[0].lower()][1] if niveaux else None})
+            f.ligne(ligne, fonds={len(ligne) - 2: NIVEAU[niveaux[0].lower()][1] if niveaux else None},
+                    formats={len(ligne) - 4: PCT})
         f.fin()
 
     if journaux:
-        f = Feuille(wb, "Journaux", "Journaux — rôle déduit du contenu", sous,
-                    ["Journal", "Rôle déduit", "Lignes", "Du", "Au", "Débit", "Crédit"], [14, 24, 10, 14, 14, 18, 18],
-                    intro="Le rôle vient des comptes mouvementés, pas du code du journal. Corrigez-le si besoin (option --journal-an).")
+        f = Feuille(wb, "Journaux", "Journaux", sous,
+                    ["Journal", "Contenu", "Lignes", "Du", "Au", "Débit", "Crédit"], [14, 24, 10, 14, 14, 18, 18],
+                    intro="Le contenu de chaque journal est lu à partir des comptes qu'il mouvemente, quel que soit son code.")
         roles = {"a_nouveau": "À-nouveaux", "banque": "Banque", "caisse": "Caisse", "paie": "Paie",
                  "dotations": "Dotations", "achats": "Achats", "ventes": "Ventes", "operations_diverses": "Opérations diverses"}
         for j, p in sorted(journaux.items()):
-            f.ligne([j, roles.get(p["role"], p["role"]), p["lignes"], str(p["du"] or ""), str(p["au"] or ""),
+            f.ligne([j, roles.get(p["role"], p["role"]), p["lignes"], K.fr_texte(str(p["du"] or "")), K.fr_texte(str(p["au"] or "")),
                      p["debit"], p["credit"]], formats={2: "0"})
 
     if anomalies_gl is not None:
         _feuilles_grand_livre(wb, sous, profil_gl, anomalies_gl)
-
-    # ---------------- Sommaire
-    nb = {g: sum(1 for c in constats if c["gravite"] == g) for g in GRAVITE}
-    nr = {n: len({r["compte"] for r in risques if r["niveau"] == n}) for n in NIVEAU}
-    messages = [f"Incohérences : {nb['anomalie']} anomalie(s), {nb['attention']} point(s) à vérifier, "
-                f"{nb['information']} information(s).",
-                f"Comptes à risque par nature : {nr['élevé']} élevé(s), {nr['moyen']} moyen(s), {nr['faible']} faible(s)."]
-    anciens = [r for r in risques if r.get("lien_n1", "").startswith(("Oui :", "En partie"))]
-    if anciens:
-        messages.append(f"{len({r['compte'] for r in anciens})} compte(s) à risque portent un solde au moins en partie "
-                        "ancien (venant de N-1 et non apuré).")
-    if ctl_fiscaux:
-        a = [c for c in ctl_fiscaux if c["gravite"] != "information"]
-        messages.append(f"Contrôles fiscaux : {len(a)} point(s) à examiner sur {len(ctl_fiscaux)}.")
-    for c in sorted(constats, key=lambda c: ordre[c["gravite"]])[:3]:
-        if c["gravite"] == "anomalie":
-            messages.append(f"{c['ref']} — {c['constat']}")
-    feuilles = [("Incohérences", "Contrôles de cohérence de la balance et du grand livre au regard du CGNC."),
-                ("Risques par nature", "Comptes sensibles par nature, avec la balance et le lien avec l'exercice précédent.")]
-    if fiscaux is not None:
-        feuilles.append(("Risques fiscaux et juridiques", "Les comptes qui portent un risque : ce qu'ils ont enregistré, "
-                                            "l'impôt ou la règle de droit en jeu, les formalités liées et les textes."))
-    if ctl_fiscaux is not None:
-        feuilles.append(("Contrôles fiscaux", "Cotisation minimale, impôt sur les sociétés, contribution de solidarité, "
-                                              "acomptes, dons, TVA, espèces."))
-    if echeances:
-        feuilles.append(("Échéancier fiscal", "Déclarations et versements à faire au titre de l'exercice."))
-    if bal is not None:
-        feuilles.append(("Balance", "Balance complète, lien avec N-1, risque par nature et impôts concernés par compte."))
-    if journaux:
-        feuilles.append(("Journaux", "Journaux du grand livre et rôle déduit de leur contenu."))
-    if anomalies_gl is not None:
-        t = anomalies_gl["tests"]
-        messages.append(f"Grand livre : {sum(1 for x in t if x['gravite'] == 'anomalie')} anomalie(s), "
-                        f"{sum(1 for x in t if x['gravite'] == 'attention')} point(s) à vérifier ; "
-                        f"{len(anomalies_gl['ecritures'])} écriture(s) à examiner, dont "
-                        f"{sum(1 for e in anomalies_gl['ecritures'] if e['score'] >= 5)} prioritaire(s).")
-        feuilles += [("Anomalies du grand livre", "Tests sur les écritures : intégrité, écritures inhabituelles, statistiques, "
-                                                  "séparation des exercices, tiers ; avec les angles comptable, fiscal et juridique."),
-                     ("Écritures à examiner", "Une ligne par écriture signalée, classée par score : les pièces à demander en priorité."),
-                     ("Profil du grand livre", "Volumes, saisonnalité, opérations diverses, fin d'exercice, concentration des tiers."),
-                     ("Benford", "Distribution des premiers chiffres des montants comparée à la loi de Benford.")]
     if trace:
         _feuille_tracabilite(wb, sous, trace)
-        feuilles.append(("Traçabilité", "Version du plugin, fichiers lus et leur empreinte, options, réglages et éditions des textes : "
-                                        "de quoi refaire le même audit plus tard."))
-        if trace.get("alerte_edition"):
-            messages.insert(0, trace["alerte_edition"])
-        if trace.get("secteur"):
-            messages.append(f"Profil de secteur appliqué aux contreparties : {trace['secteur']}.")
-        if trace.get("decisions_reprises"):
-            messages.append(f"{trace['decisions_reprises']} écriture(s) déjà revue(s) lors d'un audit précédent, classée(s) en fin de liste.")
-    _sommaire(wb, "Audit comptable et fiscal", societe, exercice, [], feuilles, messages,
-              ["Couleurs : rouge = anomalie ou risque élevé ; orange = à vérifier ou risque moyen ; vert = risque faible ; "
-               "bleu = information.",
-               "Le risque par nature ne dépend pas du montant : un petit solde sur un compte d'attente reste un risque élevé.",
-               "Les références au CGI renvoient à l'édition 2026 lue dans Houjja ; les textes font foi.",
-               "Chaque tableau a un filtre sur la ligne d'en-tête."])
+
+    chiffres_cles = []
+    if bal is not None:
+        from . import etats as E
+        e = E.calculer(bal)
+        e1 = E.calculer(bal_n1) if bal_n1 is not None else (E.calculer(bal, ouverture=True) if bal.ouverture_connue else None)
+        m, s_ = e["masses"], e["soldes"]
+        m1 = e1["masses"] if e1 else None
+        cpc1 = e1["soldes"] if e1 and bal_n1 is not None else None
+        chiffres_cles = [("Chiffre d'affaires", s_["CA"], cpc1["CA"] if cpc1 else None),
+                         ("Résultat net", s_["XIII"], cpc1["XIII"] if cpc1 else None),
+                         ("Capitaux propres", m["capitaux_propres"], m1["capitaux_propres"] if m1 else None),
+                         ("Trésorerie nette", m["tresorerie_actif"] - m["tresorerie_passif"],
+                          (m1["tresorerie_actif"] - m1["tresorerie_passif"]) if m1 else None),
+                         ("Total du bilan", m["total_actif"], m1["total_actif"] if m1 else None)]
+    lim = list(limites or [])
+    if trace and trace.get("alerte_edition"):
+        lim.insert(0, trace["alerte_edition"])
+    K.feuille_synthese(wb, societe, exercice, (trace or {}).get("periode", ""), pts, demandes, total_prop, len(props),
+                       chiffres_cles, notes_secteur or [], lim, K.PLAN, suivi["points"])
+    K.ordonner(wb)
     wb.save(chemin)
+    return {"points": pts, "total_propositions": total_prop, "chiffres_cles": chiffres_cles}
 
 
 # ------------------------------------------------------------------ grand livre : statistiques et anomalies
 GROUPES_GL = {"F": "Comparaison N-1", "A": "Intégrité", "B": "Inhabituelle", "C": "Statistique", "D": "Séparation", "E": "Tiers"}
 
 
+NOMS_REGLES = {"plan_cgnc.txt": "Plan de comptes", "risques_nature.txt": "Comptes sensibles par nature",
+               "fiscalite_cgi.txt": "Incidences fiscales et juridiques", "comportement_comptes.txt": "Fonctionnement des comptes",
+               "paires_suspectes.txt": "Associations de comptes inhabituelles", "secteurs.txt": "Règles par secteur",
+               "seuils.txt": "Seuils des contrôles", "jours_feries.txt": "Jours fériés", "referentiel.txt": "Éditions des textes"}
+NOMS_REF = {"cgi_edition": "Code général des impôts, édition", "cgi_source": "Code général des impôts, source",
+            "cgnc_source": "Code général de normalisation comptable, source", "societes_source": "Lois sur les sociétés, source",
+            "feries_jusqu_a": "Jours fériés connus jusqu'en"}
+
+
 def _feuille_tracabilite(wb: Workbook, sous: str, t: dict) -> None:
-    f = Feuille(wb, "Traçabilité", "Traçabilité de l'audit", sous, ["Élément", "Valeur", "Détail"], [38, 60, 70], enroule=(1, 2),
-                intro="Ce qu'il faut pour refaire le même audit : la version du plugin, les fichiers lus (l'empreinte SHA-256 "
-                      "change si le fichier change), les options, les réglages modifiés et l'état des règles.")
-    f.section("Exécution")
-    f.ligne(["Plugin maroc-revue-comptable", f"version {t['version']}", ""])
-    f.ligne(["Date de l'audit", t["date"], ""])
+    f = Feuille(wb, "Traçabilité", "Traçabilité", sous, ["Élément", "Valeur", "Détail"], [38, 60, 70], enroule=(1, 2),
+                intro="De quoi refaire la même revue plus tard : les fichiers lus (l'empreinte change si un fichier change), "
+                      "les réglages et les éditions des textes.")
+    f.section("Revue")
+    f.ligne(["Date", t["date"], ""])
+    f.ligne(["Version de l'outil de revue", t["version"], ""])
     if t.get("periode"):
-        f.ligne(["Exercice retenu", t["periode"], "Déduit des mois mouvementés du grand livre"])
+        f.ligne(["Exercice retenu", t["periode"], "D'après les mois mouvementés du grand livre"])
     if t.get("secteur"):
-        f.ligne(["Profil de secteur", t["secteur"], "data/secteurs.txt ; option --secteur pour le changer"])
-    for k, v in t.get("options", {}).items():
-        f.ligne([f"Option {k}", str(v), ""])
+        f.ligne(["Secteur", t["secteur"], ""])
     f.section("Fichiers lus")
     for x in t.get("fichiers", []):
-        f.ligne([x["role"], x["nom"], f"{x['taille']:,} octets ; SHA-256 {x['sha256']}".replace(",", " ")])
+        f.ligne([x["role"], x["nom"], f"{x['taille']:,} octets ; empreinte SHA-256 {x['sha256']}".replace(",", " ")])
     for n in t.get("lecture", []):
-        f.ligne(["Note de lecture", n, ""])
-    f.section("Réglages des tests")
+        n = re.sub(r"\s*,?\s*ou (précisez|imposez|indiquez)[^.)]*--[\w-]+", "", n)
+        n = re.sub(r"\s*\(fournissez la balance\)", " (la balance donne les soldes d'ouverture)", n)
+        f.ligne(["Lecture du fichier", n, ""])
+    f.section("Seuils des contrôles")
     if t.get("seuils_modifies"):
         for k, v in t["seuils_modifies"].items():
-            f.ligne([k, f"{v['valeur_de_la_mission']:g}", f"valeur du plugin : {v['valeur_du_plugin']:g}"], fonds={1: "orange"})
+            f.ligne([k, f"{v['valeur_de_la_mission']:g}", f"valeur habituelle : {v['valeur_du_plugin']:g}"], fonds={1: "orange"})
     else:
-        f.ligne(["Seuils", "Valeurs du plugin (data/seuils.txt), sans modification", ""])
+        f.ligne(["Seuils", "Valeurs habituelles, sans modification pour cette mission", ""])
     f.section("Textes et règles")
     if t.get("alerte_edition"):
         f.ligne(["Attention", t["alerte_edition"], ""], fonds={0: "orange"})
     for k, v in t.get("referentiel", {}).items():
-        f.ligne([k, v, ""])
+        f.ligne([NOMS_REF.get(k, k), re.sub(r"\s*(\((?:bibliothèque )?Houjja[^)]*\)|,?\s*lues? dans Houjja)", "", v, flags=re.I), ""])
     for n, h in t.get("empreintes_des_regles", {}).items():
-        f.ligne([f"data/{n}", h, "empreinte du fichier de règles (12 premiers caractères du SHA-256)"])
+        f.ligne([NOMS_REGLES.get(n, n), h, "empreinte du fichier de règles"])
     f.fin()
 
 
 def _feuilles_grand_livre(wb: Workbook, sous: str, P: dict | None, A: dict) -> None:
+    from . import classeur as K
     from openpyxl.chart import BarChart, Reference
-
-    f = Feuille(wb, "Anomalies du grand livre", "Anomalies du grand livre", sous,
-                ["Réf.", "Groupe", "Gravité", "Anomalie", "Constat", "Nombre", "Montant", "Exemples (écritures)",
-                 "Angle comptable", "Angle fiscal", "Angle juridique", "Diligence"],
-                [6, 12, 11, 30, 48, 8, 15, 60, 44, 44, 40, 36], filtre=True, enroule=(3, 4, 7, 8, 9, 10, 11),
-                intro=("Tests réalisés sur chaque écriture du grand livre (regroupée par " + A["mode"] + "). "
-                       "A : intégrité ; B : écritures inhabituelles, dont les contreparties qui sortent du fonctionnement "
-                       "des comptes décrit par le CGNC (référentiel data/comportement_comptes.txt) et les paires suspectes "
-                       "(data/paires_suspectes.txt) ; C : statistiques ; D : séparation des exercices ; E : tiers. "
-                       "Un test ne prouve rien : il dit où regarder. Aucun cas n'est écarté pour son faible montant."))
-    for t in A["tests"]:
-        lib, fond = GRAVITE[t["gravite"]]
-        f.ligne([t["ref"], GROUPES_GL[t["groupe"]], lib, t["titre"], t["constat"], t["nombre"], _v(t["montant"]),
-                 t["exemples"], t["comptable"], t["fiscal"], t["juridique"], t["diligence"]],
-                fonds={2: fond}, formats={5: "0"})
-    if not A["tests"]:
-        f.note("Aucune anomalie relevée par les tests du grand livre.")
-    f.fin()
 
     f = Feuille(wb, "Écritures à examiner", "Écritures à examiner, par priorité", sous,
                 ["Score", "Journal", "Pièce", "Date", "Libellé", "Comptes débités", "Comptes crédités", "Montant",
-                 "Tests", "Pourquoi", "Décision du réviseur"],
+                 "Constats", "Pourquoi", "Décision du réviseur"],
                 [7, 9, 12, 11, 36, 22, 22, 15, 10, 80, 40], filtre=True, enroule=(4, 5, 6, 9, 10),
-                intro="Score = gravité la plus forte (3 anomalie, 2 à vérifier, 1 information) + sensibilité du compte par "
-                      "nature (2 élevée, 1 moyenne) + 1 par test supplémentaire sur la même écriture. Le montant ne sert "
-                      "qu'à départager deux écritures de même score. Commencez par les scores de 5 et plus. "
-                      "Notez votre conclusion dans « Décision du réviseur » (justifiée, à corriger, pièce demandée…) : au "
-                      "prochain audit, passez ce classeur avec --revues et vos décisions seront reprises, les écritures "
-                      "déjà revues étant classées en fin de liste.")
+                intro="Une ligne par écriture inhabituelle. Score : gravité du constat le plus fort (3, 2 ou 1), plus la "
+                      "sensibilité des comptes touchés (2 ou 1), plus 1 par constat supplémentaire. Le montant départage "
+                      "seulement deux écritures de même score. Commencez par les scores de 5 et plus et notez votre "
+                      "conclusion dans la dernière colonne : elle sera reprise à la prochaine mise à jour, et l'écriture "
+                      "passera en fin de liste.")
     for e in A["ecritures"]:
-        f.ligne([e["score"], e["journal"], e["piece"], str(e["date"] or ""), e["libelle"], e["debits"], e["credits"],
-                 _v(e["montant"]), e["tests"], e["detail"], e.get("revue", "")],
+        f.ligne([e["score"], e["journal"], e["piece"], K.fr_texte(str(e["date"] or "")), e["libelle"], e["debits"], e["credits"],
+                 _v(e["montant"]), e["tests"], K.fr_texte(e["detail"]), e.get("revue", "")],
                 fonds={0: None if e.get("revue") else "rouge" if e["score"] >= 5 else "orange" if e["score"] >= 3 else None},
                 formats={0: "0"})
     if not A["ecritures"]:
@@ -766,7 +713,7 @@ def _feuilles_grand_livre(wb: Workbook, sous: str, P: dict | None, A: dict) -> N
     f.section("Volume")
     for lib, val in (("Lignes d'écritures", v["lignes"]), ("Écritures", v["ecritures"]), ("Journaux", v["journaux"]),
                      ("Comptes mouvementés", v["comptes"]), ("Total des mouvements débit", _v(v["debit"])),
-                     ("Période", f"du {v['du']} au {v['au']}"), ("Lignes d'à-nouveaux exclues", v["lignes_a_nouveaux"]),
+                     ("Période", K.fr_texte(f"du {v['du']} au {v['au']}")), ("Lignes d'à-nouveaux exclues", v["lignes_a_nouveaux"]),
                      ("Regroupement des écritures", P["mode_ecritures"])):
         f.ligne([lib, val], formats={1: "#,##0" if isinstance(val, int) else NUM})
     f.section("Opérations diverses et fin d'exercice")

@@ -65,6 +65,9 @@ def _lire_secteurs() -> tuple[dict, list]:
                 sec, prefs, part = (x.strip() for x in ligne[len("@detection"):].split("|"))
                 detections.append((sec, tuple(x.strip() for x in prefs.split(",")), float(part)))
                 continue
+            if ligne.startswith(("@note", "@seuil")):
+                regles.setdefault(ligne.split()[1].split("|")[0].strip(), [])
+                continue
             p = [x.strip() for x in ligne.split("|")]
             if len(p) != 7 or p[2] not in ("D", "C"):
                 raise ValueError(f"secteurs.txt, ligne {i} : secteur puis 6 champs attendus, sens D ou C")
@@ -74,6 +77,28 @@ def _lire_secteurs() -> tuple[dict, list]:
 
 def secteurs_connus() -> list[str]:
     return sorted(_lire_secteurs()[0])
+
+
+def _directives(nom: str, secteur: str) -> list[list[str]]:
+    out = []
+    with open(os.path.join(_DATA, "secteurs.txt"), encoding="utf-8") as f:
+        for ligne in f:
+            ligne = ligne.strip()
+            if ligne.startswith(nom + " "):
+                p = [x.strip() for x in ligne[len(nom):].split("|")]
+                if p[0] == secteur:
+                    out.append(p[1:])
+    return out
+
+
+def notes_secteur(secteur: str) -> list[str]:
+    """Points d'attention propres au secteur (lignes « @note » de data/secteurs.txt)."""
+    return [p[0] for p in _directives("@note", secteur)] if secteur else []
+
+
+def seuils_secteur(secteur: str) -> dict[str, float]:
+    """Seuils propres au secteur (lignes « @seuil »), appliqués sauf si la mission les fixe elle-même."""
+    return {p[0]: float(p[1]) for p in _directives("@seuil", secteur)} if secteur else {}
 
 
 def deviner_secteur(gl: GrandLivre) -> str:
@@ -401,10 +426,55 @@ def _profil(gl: GrandLivre, exercice: str = "") -> dict:
                       "taux_montants_ronds": ronds / max(sum(1 for m in montants if m >= 1000), 1),
                       "sans_libelle": sum(1 for l in lignes if not l.libelle.strip()),
                       "libelles_frequents": Counter(l.libelle.strip() for l in lignes if l.libelle.strip()).most_common(10)}
+    P["montants"] = stats_montants(gl, lignes)
     P["benford"] = benford([m for m in montants if m >= 10])
     P["benford_journaux"] = {j: benford([max(l.debit, l.credit) for l in lignes if l.journal == j and max(l.debit, l.credit) >= 10])
                              for j in sorted({l.journal for l in lignes})}
     return P
+
+
+# ------------------------------------------------------------------ statistiques des montants
+TRANCHES_MONTANTS = [(0, 1_000, "Moins de 1 000"), (1_000, 10_000, "De 1 000 à 10 000"), (10_000, 100_000, "De 10 000 à 100 000"),
+                     (100_000, 1_000_000, "De 100 000 à 1 000 000"), (1_000_000, float("inf"), "1 000 000 et plus")]
+
+
+def _mediane(v: list[float]) -> float:
+    v = sorted(v)
+    n = len(v)
+    return 0.0 if not n else v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+
+
+def stats_montants(gl: GrandLivre, lignes) -> dict:
+    """Répartition des montants par tranche, plus gros montants, et montants par compte (hors à-nouveaux)."""
+    m = [(max(l.debit, l.credit), l) for l in lignes if max(l.debit, l.credit) > TOL]
+    total = sum(x for x, _ in m) or 1
+    tranches = []
+    for bas, haut, lib in TRANCHES_MONTANTS:
+        xs = [x for x, _ in m if bas <= x < haut]
+        tranches.append({"tranche": lib, "lignes": len(xs), "part_lignes": len(xs) / max(len(m), 1), "montant": sum(xs),
+                         "part_montant": sum(xs) / total})
+    ronds = [x for x, _ in m if x >= 1000 and abs(x - round(x, -3)) < 0.005]
+    vus, plus_gros = set(), []   # une ligne par écriture : sa plus forte
+    for x, l in sorted(m, key=lambda t: -t[0]):
+        k = (l.journal, l.piece, l.date)
+        if k in vus:
+            continue
+        vus.add(k)
+        plus_gros.append({"date": l.date, "journal": l.journal, "piece": l.piece, "compte": l.compte, "libelle": l.libelle,
+                          "montant": x, "sens": "D" if l.debit > TOL else "C"})
+        if len(plus_gros) == 25:
+            break
+    par = defaultdict(list)
+    for x, l in m:
+        par[l.compte].append(x)
+    comptes = []
+    for c, xs in sorted(par.items(), key=lambda t: -sum(t[1]))[:30]:
+        med = _mediane(xs)
+        comptes.append({"compte": c, "libelle": gl.libelles.get(c, ""), "lignes": len(xs), "total": sum(xs), "mediane": med,
+                        "moyenne": sum(xs) / len(xs), "maximum": max(xs), "rapport": max(xs) / med if med > TOL else None})
+    return {"lignes": len(m), "total": sum(x for x, _ in m), "mediane": _mediane([x for x, _ in m]),
+            "tranches": tranches, "ronds": len(ronds), "part_ronds": len(ronds) / max(sum(1 for x, _ in m if x >= 1000), 1),
+            "plus_gros": plus_gros, "comptes": comptes}
 
 
 # ------------------------------------------------------------------ Benford
@@ -449,7 +519,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "", secteur: str = "", r
     secteur_devine = not secteur
     secteur = secteur or deviner_secteur(gl)
     if secteur != "general" and secteur not in secteurs_connus():
-        raise SystemExit(f"Secteur inconnu : « {secteur} ». Secteurs décrits dans data/secteurs.txt : general, {', '.join(secteurs_connus())}.")
+        raise SystemExit(f"Secteur inconnu : « {secteur} ». Secteurs connus : general, {', '.join(secteurs_connus())}.")
     an = gl.a_nouveaux()
     lignes = [l for l in gl.lignes if l.journal not in an]
     ecr, mode = _ecritures(gl)
@@ -469,6 +539,9 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "", secteur: str = "", r
         tests.append({"ref": ref, "groupe": groupe, "gravite": gravite, "titre": titre, "constat": constat,
                       "nombre": len(cas) if cas else None, "montant": montant, "comptes": comptes,
                       "exemples": "; ".join(f"{c[0].ref if c[0] else ''} {c[1]}".strip() for c in cas[:8]),
+                      "cas": [{"date": c[0].date if c[0] else None, "journal": c[0].journal if c[0] else "",
+                               "piece": c[0].piece if c[0] else "", "libelle": c[0].libelle if c[0] else "",
+                               "detail": c[1], "montant": c[2]} for c in cas[:1000]],
                       "comptable": comptable, "fiscal": fiscal, "juridique": juridique, "diligence": diligence})
         for e, det, _ in cas:
             if e is not None:
@@ -570,7 +643,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "", secteur: str = "", r
     if dim or fer or rel:
         test("A5", "A", "information", "Écritures datées un dimanche ou un jour férié",
              f"{len(dim)} écriture(s) un dimanche, {len(fer)} un jour férié civil, {len(rel)} un jour de fête religieuse "
-             "(dates lunaires de data/jours_feries.txt, exactes à un jour près"
+             "(fêtes religieuses : dates lunaires, exactes à un jour près"
              + ("" if not annee or annee <= int(R.referentiel().get("feries_jusqu_a", "0")) else f" ; non renseignées pour {annee}") + ")"
              + (f". Journaux mouvementés tous les jours, non examinés : {', '.join(sorted(continus))}" if continus else ""),
              "Une opération datée un jour non ouvré peut révéler une date reconstituée ou une saisie a posteriori", "", "",
@@ -926,7 +999,11 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "", secteur: str = "", r
 
 
 def cle_revue(journal, piece, date, montant) -> tuple:
-    return (str(journal or "").strip(), str(piece or "").strip(), str(date or "")[:10], round(float(montant or 0), 2))
+    d = date.strftime("%Y-%m-%d") if hasattr(date, "strftime") else str(date or "").strip()[:10]
+    m = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", d)
+    if m:
+        d = f"{m[3]}-{m[2]}-{m[1]}"
+    return (str(journal or "").strip(), str(piece or "").strip(), d, round(float(montant or 0), 2))
 
 
 def lire_revues(chemin: str) -> dict:
@@ -935,7 +1012,7 @@ def lire_revues(chemin: str) -> dict:
     import openpyxl
     wb = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
     if "Écritures à examiner" not in wb.sheetnames:
-        raise SystemExit(f"{chemin} : feuille « Écritures à examiner » introuvable. Indiquez un classeur d'audit produit par le plugin.")
+        raise SystemExit(f"{chemin} : feuille « Écritures à examiner » introuvable. Indiquez un classeur de revue établi précédemment.")
     out, cols = {}, None
     for ligne in wb["Écritures à examiner"].iter_rows(values_only=True):
         if cols is None:

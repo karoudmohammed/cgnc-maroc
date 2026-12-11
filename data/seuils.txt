@@ -29,3 +29,12 @@ centralisation_lignes = 60   # écriture de plus de N lignes : centralisation, p
 partiel_ecart = 0.01         # grand livre partiel : écart débit - crédit supérieur à N du total
 n1_variation = 0.5           # comparaison avec N-1 : variation d'un compte de gestion au-delà de N
 n1_tiers_part = 0.1          # comparaison avec N-1 : tiers nouveau pesant plus de N des achats ou des ventes
+
+# Revue par cycle
+rappro_jours = 10             # écart de dates admis entre le relevé bancaire et l'écriture pour les rapprocher
+rappro_cheque_jours = 60      # au-delà, un paiement comptabilisé absent du relevé est signalé
+tva_ecart_taux = 0.25         # écart relatif du taux apparent de TVA d'un mois par rapport au taux habituel
+paie_ecart_taux = 0.3         # écart relatif d'un ratio de paie mensuel par rapport au ratio habituel
+immo_taux_max = 0.34          # taux d'amortissement apparent au-delà duquel un poste est signalé
+immo_pieces_max = 25          # nombre maximal de factures d'acquisition demandées
+demandes_max = 120           # pièces demandées pour les écritures à examiner de score 3 ou 4 (celles de 5 et plus le sont toutes)
