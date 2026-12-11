@@ -7,6 +7,9 @@ description: Interprète le plan comptable marocain. Explique le rôle et le fon
 
 Deux sources, dans cet ordre :
 
+**Avant le premier appel au script dans la conversation**, lis et applique `${CLAUDE_PLUGIN_ROOT}/PREREQUIS.md` : il vérifie Python et `openpyxl` sur le poste et installe ce qui manque.
+
+
 1. **Le plan structuré du plugin** pour la codification : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py" compte 3421 61462 ...` renvoie le compte CGNC de rattachement, sa hiérarchie (classe, rubrique, poste, compte), son sens normal, sa ligne dans le Bilan ou le CPC et son risque par nature. Le plan complet est dans `${CLAUDE_PLUGIN_ROOT}/data/plan_cgnc.txt`.
 2. **Houjja** pour le fond : fonctionnement du compte, règles d'évaluation, avis du CNC, plans sectoriels, fiscalité, droit. Cherche avec `search_library` ; les fiches « fonctionnement des comptes » sont classées par numéro de compte. Réponds à partir des passages trouvés et cite-les (document, page, lien). Ne donne pas de mémoire un seuil, un taux, un délai ou un article. Si Houjja ne couvre pas la question, ou n'est pas connecté, dis-le.
 

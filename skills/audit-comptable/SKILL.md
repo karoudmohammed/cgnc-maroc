@@ -7,6 +7,8 @@ description: Audite une balance générale ou un grand livre marocain au regard 
 
 Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"`.
 
+**Avant le premier calcul de la conversation**, lis et applique `${CLAUDE_PLUGIN_ROOT}/PREREQUIS.md` : il vérifie Python et `openpyxl` sur le poste et installe ce qui manque.
+
 ## Déroulement
 
 1. Inspecte le ou les fichiers comme dans la skill `etats-de-synthese` (`inspecter`, puis `--colonnes`, `--journal-an` si la lecture est fausse). Le rôle des journaux vient de leur contenu : montre le tableau des rôles déduits à l'utilisateur s'il y a un doute.

@@ -2,6 +2,8 @@
 
 Plugin Claude pour le plan comptable marocain (CGNC, modèle normal).
 
+> **Avertissement.** Outil de travail fourni tel quel, sans garantie. Les états, contrôles et montants fiscaux qu'il produit sont des aides à la revue : ils ne remplacent ni l'examen des pièces, ni le jugement d'un professionnel, ni un conseil comptable, fiscal ou juridique. Les référentiels `data/risques_nature.txt` et `data/fiscalite_cgi.txt` résument des textes et n'ont pas été revus par un fiscaliste : seuls le CGNC, le Code général des impôts et les textes officiels font foi, dans leur version en vigueur. Vérifiez chaque conclusion avant de l'utiliser.
+
 | Skill | Rôle |
 |---|---|
 | `etats-de-synthese` | Bilan, CPC, ESG, Tableau de financement et revue analytique N / N-1 en Excel à partir d'une balance ou d'un grand livre ; remplissage d'une copie de la liasse fiscale |
@@ -26,6 +28,8 @@ Sur une version plus ancienne de Claude Code :
 Mise à jour : `/plugin update cgnc-maroc`.
 
 ## Prérequis
+
+Claude vérifie le poste au premier calcul et installe ce qui manque (voir `PREREQUIS.md`) ; pour une installation de Python, il demande d'abord votre accord. Vérification manuelle : `python scripts/verifier.py`.
 
 - Python 3.10 ou plus, et `pip install openpyxl`.
 - Excel sous Windows pour le remplissage de la liasse (facultatif).

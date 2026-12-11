@@ -15,6 +15,11 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import openpyxl  # noqa: F401
+except ImportError:
+    sys.exit("openpyxl n'est pas installé. Lancez : " + os.path.basename(sys.executable) + " -m pip install --user openpyxl "
+             "(voir PREREQUIS.md à la racine du plugin).")
 from cgnc_lib import audit as A  # noqa: E402
 from cgnc_lib import etats as E  # noqa: E402
 from cgnc_lib import fiscal as F  # noqa: E402

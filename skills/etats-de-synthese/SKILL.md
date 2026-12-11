@@ -7,7 +7,9 @@ description: Établit les états de synthèse marocains du CGNC (Bilan, CPC, ESG
 
 Les montants sont calculés par le script, jamais par toi. Ton rôle : vérifier que le fichier est bien lu, lancer le calcul, contrôler, expliquer.
 
-Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"` (Python 3 et `openpyxl` requis : `pip install openpyxl`).
+Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"` (Python 3.10 ou plus et `openpyxl`).
+
+**Avant le premier calcul de la conversation**, lis et applique `${CLAUDE_PLUGIN_ROOT}/PREREQUIS.md` : il vérifie Python et `openpyxl` sur le poste et installe ce qui manque.
 
 ## Déroulement
 

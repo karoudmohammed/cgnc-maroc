@@ -8,7 +8,7 @@
       "name": "cgnc-maroc",
       "source": "./",
       "description": "Plan comptable marocain (CGNC) : états de synthèse, revue analytique, liasse, audit de cohérence et risques fiscaux (CGI 2026) d'une balance ou d'un grand livre.",
-      "version": "0.2.0"
+      "version": "0.2.1"
     }
   ]
 }
