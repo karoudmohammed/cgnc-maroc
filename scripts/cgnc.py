@@ -62,7 +62,11 @@ def cmd_inspecter(a):
     roles = [L._role(c) for c in (lignes[h] if h >= 0 else [])]
     out["roles_des_colonnes"] = {f"{i + 1}": r for i, r in enumerate(roles) if r}
     est_gl = "date" in roles or "journal" in roles
-    if h < 0 and L.deviner_colonnes_gl(lignes) is not None:
+    if L.aplatir_blocs(lignes):
+        est_gl = True
+        out["disposition_devinee"] = {"presentation": "par blocs (compte en ligne-titre)",
+                                      **{k: v + 1 for k, v in L.aplatir_blocs(lignes)[2].items()}}
+    elif h < 0 and L.deviner_colonnes_gl(lignes) is not None:
         est_gl = True
         out["disposition_devinee"] = {k: v + 1 for k, v in L.deviner_colonnes_gl(lignes).items()}
     out["type_probable"] = "grand livre" if est_gl else "balance"

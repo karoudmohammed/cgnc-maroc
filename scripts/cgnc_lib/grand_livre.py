@@ -84,9 +84,10 @@ def charger_paires() -> list[dict]:
             if not ligne or ligne.startswith("#"):
                 continue
             p = [x.strip() for x in ligne.split("|")]
-            if len(p) != 8 or p[2] not in GRAVITES:
-                raise ValueError(f"paires_suspectes.txt, ligne {i} : 8 champs attendus et une gravité connue")
+            if len(p) not in (8, 9) or p[2] not in GRAVITES:
+                raise ValueError(f"paires_suspectes.txt, ligne {i} : 8 ou 9 champs attendus et une gravité connue")
             regles.append({"debit": _prefixes(p[0]), "credit": _prefixes(p[1]), "gravite": p[2], "titre": p[3],
+                           "sauf": tuple(x.strip() for x in p[8].split(",") if x.strip()) if len(p) == 9 else (),
                            "comptable": p[4], "fiscal": p[5], "juridique": p[6], "diligence": p[7]})
     return regles
 
@@ -111,6 +112,25 @@ def annee_exercice(gl: GrandLivre, exercice: str = "") -> int | None:
         return int(m.group(0))
     ans = Counter(l.date.year for l in gl.lignes if l.date)
     return ans.most_common(1)[0][0] if ans else None
+
+
+def periode(gl: GrandLivre, exercice: str = "") -> tuple[dt.date, dt.date] | None:
+    """Premier et dernier jour de l'exercice. L'exercice n'est pas toujours l'année civile : on lit les mois
+    réellement mouvementés du grand livre (ceux qui portent au moins 0,5 % des lignes) ; s'ils tiennent en douze
+    mois et ne commencent pas en janvier, l'exercice est décalé (du 1er juillet au 30 juin, par exemple)."""
+    annee = annee_exercice(gl, exercice)
+    if not annee:
+        return None
+    mois = Counter((l.date.year, l.date.month) for l in gl.lignes if l.date)
+    seuil = 0.005 * sum(mois.values())
+    actifs = sorted(k for k, n in mois.items() if n >= seuil)
+    if actifs:
+        (a1, m1), (a2, m2) = actifs[0], actifs[-1]
+        duree = (a2 - a1) * 12 + m2 - m1 + 1
+        if duree <= 12 and a1 != a2 and annee in (a1, a2):
+            fin = (dt.date(a2 + (m2 == 12), m2 % 12 + 1, 1) - dt.timedelta(days=1))
+            return dt.date(a1, m1, 1), fin
+    return dt.date(annee, 1, 1), dt.date(annee, 12, 31)
 
 
 class Ecriture:
@@ -147,11 +167,23 @@ def _ecritures(gl: GrandLivre) -> tuple[list[Ecriture], str]:
     # exemple) : on fusionne, dans un même journal et à une même date, les pièces déséquilibrées qui s'équilibrent
     # ensemble.
     ecart = lambda ls: round(sum(l.debit - l.credit for l in ls), 2)
+    fusions = 0
+    # une même pièce passée sur plusieurs dates (règlement et frais, par exemple) : la réunir si elle s'équilibre ainsi
+    if avec_piece:
+        par_jp = defaultdict(list)
+        for k, ls in groupes.items():
+            if ls[0].piece and abs(ecart(ls)) > TOL:
+                par_jp[(ls[0].journal, ls[0].piece)].append(k)
+        for cles in par_jp.values():
+            if len(cles) > 1 and abs(sum(ecart(groupes[k]) for k in cles)) <= TOL:
+                cles.sort(key=lambda k: str(groupes[k][0].date))
+                for k in cles[1:]:
+                    groupes[cles[0]] += groupes.pop(k)
+                fusions += len(cles) - 1
     par_jd = defaultdict(list)
     for k, ls in groupes.items():
         if abs(ecart(ls)) > TOL:
             par_jd[(ls[0].journal, ls[0].date)].append(k)
-    fusions = 0
     for _, cles in par_jd.items():
         if len(cles) < 2:
             continue
@@ -170,8 +202,31 @@ def _ecritures(gl: GrandLivre) -> tuple[list[Ecriture], str]:
                 i = j + 1
             else:
                 i += 1
+    # pièces non voisines du même journal et du même jour dont les écarts s'annulent exactement
+    for cles in par_jd.values():
+        reste = defaultdict(list)
+        for k in cles:
+            if k in groupes and abs(ecart(groupes[k])) > TOL:
+                reste[ecart(groupes[k])].append(k)
+        for e_, ks in list(reste.items()):
+            if e_ > 0:
+                for a, b in zip(ks, reste.get(round(-e_, 2), [])):
+                    groupes[a] += groupes.pop(b)
+                    fusions += 1
+    # pièces restantes d'un même journal et d'un même jour, puis d'un même mois, qui ne s'équilibrent qu'ensemble
+    for portee in ("jour", "mois"):
+        lots = defaultdict(list)
+        for k, ls in groupes.items():
+            d = ls[0].date
+            if d and abs(ecart(ls)) > TOL:
+                lots[(ls[0].journal, d if portee == "jour" else (d.year, d.month))].append(k)
+        for cles in lots.values():
+            if 2 <= len(cles) <= 12 and abs(sum(ecart(groupes[k]) for k in cles)) <= TOL:
+                for k in cles[1:]:
+                    groupes[cles[0]] += groupes.pop(k)
+                fusions += len(cles) - 1
     if fusions:
-        mode += f" ; {fusions} pièce(s) rattachée(s) à la pièce voisine du même journal et du même jour pour équilibrer l'écriture"
+        mode += f" ; {fusions} pièce(s) réunie(s) à une autre pièce du même journal (même jour, ou même numéro) pour équilibrer l'écriture"
     out = [Ecriture(k, ls, gl.journaux.get(ls[0].journal, {}).get("role", "")) for k, ls in groupes.items()]
     # Journaux de trésorerie à contrepartie centralisée : le journal s'équilibre, mais la plupart des pièces
     # n'ont qu'un côté ; la contrepartie est le compte de trésorerie du journal, passé en totaux.
@@ -287,8 +342,8 @@ def profil(gl: GrandLivre, exercice: str = "") -> dict:
     P["od"] = {"journaux": sorted(od_roles), "part_montant": od_d / tot_d,
                "part_lignes": sum(1 for l in lignes if l.journal in od_roles) / max(len(lignes), 1)}
     if annee:
-        fin = dt.date(annee, 12, 31)
-        der = [l for l in lignes if l.date and dt.date(annee, 12, 27) <= l.date <= fin]
+        fin = periode(gl, exercice)[1]
+        der = [l for l in lignes if l.date and fin - dt.timedelta(days=4) <= l.date <= fin]
         apres = [l for l in lignes if l.date and l.date > fin]
         P["fin_exercice"] = {"lignes_5_derniers_jours": len(der), "part_montant_5_derniers_jours": sum(l.debit for l in der) / tot_d,
                              "lignes_apres_cloture": len(apres)}
@@ -379,7 +434,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
 
     # numérotation
     if any(l.piece for l in lignes):
-        trous, dups = [], []
+        trous, dups, periodiques = [], [], []
         for j in sorted({l.journal for l in lignes}):
             seq = defaultdict(set)
             dates = defaultdict(set)
@@ -403,8 +458,11 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                                 debut = y
                     trous.append((None, f"journal {j} : {len(manque)} numéro(s) manquant(s) ({', '.join(plages[:6])}"
                                         f"{' …' if len(plages) > 6 else ''})", 0))
-            for p, ds in dates.items():
-                if len({d for d in ds if d}) > 1:
+            multi = [(p, ds) for p, ds in dates.items() if len({d for d in ds if d}) > 1]
+            if len(multi) >= 20 or (len(multi) > 0.2 * max(len(dates), 1) and len(multi) >= 5):
+                periodiques.append(j)   # numérotation recommencée chaque mois ou chaque jour : usage du logiciel
+            else:
+                for p, ds in multi:
                     dups.append((None, f"journal {j}, pièce {p} utilisée à {len(ds)} dates", 0))
         if trous:
             test("A2", "A", "attention", "Ruptures dans la numérotation des pièces",
@@ -412,23 +470,36 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                  "Chaque enregistrement doit renvoyer à une pièce justificative numérotée et classée (CGNC, organisation de la comptabilité)",
                  "Une comptabilité incomplète peut être écartée lors d'un contrôle fiscal (CGI art. 213-I)", "",
                  "Demander la liste des pièces annulées et l'explication des ruptures", trous, montant=None)
+        if periodiques:
+            test("A3", "A", "information", "Numérotation des pièces recommencée par période",
+                 f"Journaux {', '.join(sorted(periodiques))} : les mêmes numéros reviennent à des dates différentes "
+                 "(numérotation mensuelle ou journalière du logiciel). Les écritures sont isolées par journal, numéro et date",
+                 "Une pièce doit rester identifiable sans ambiguïté : numéro et période", "", "",
+                 "Vérifier que le classement des pièces suit la même numérotation", [], montant=None)
         if dups:
             test("A3", "A", "attention", "Même numéro de pièce à plusieurs dates",
                  "Un numéro de pièce réutilisé empêche d'isoler les écritures", "Référence unique de la pièce exigée", "", "",
                  "Vérifier la numérotation du logiciel", dups, montant=None)
 
     # dates
+    per = periode(gl, exercice)
     if annee:
-        hors = [(e, f"daté du {e.date}", e.montant) for e in ecr if e.date and e.date.year != annee]
+        debut_ex, fin = per
+        j5 = fin - dt.timedelta(days=4)
+        libelle_ex = str(annee) if (debut_ex.month, fin.month) == (1, 12) else f"du {debut_ex:%d/%m/%Y} au {fin:%d/%m/%Y}"
+        hors = [(e, f"daté du {e.date}", e.montant) for e in ecr if e.date and not debut_ex <= e.date <= fin]
         if hors:
             test("A4", "A", "anomalie", "Écritures datées hors de l'exercice",
-                 f"{len(hors)} écriture(s) datée(s) hors de l'exercice {annee}",
+                 f"{len(hors)} écriture(s) datée(s) hors de l'exercice {libelle_ex}",
                  "Rattachement à l'exercice (principe de spécialisation des exercices, CGNC)",
                  "Charge ou produit d'un autre exercice : rectification possible de cet exercice", "",
                  "Vérifier la date de la pièce et l'exercice de rattachement", hors)
     dim, fer = [], []
+    # un journal mouvementé tous les jours de la semaine (commerce ouvert le dimanche, relevés bancaires) : rien à en tirer
+    nb_j, nb_dim = Counter(e.journal for e in ecr if e.date), Counter(e.journal for e in ecr if e.date and e.date.weekday() == 6)
+    continus = {j for j, n in nb_j.items() if nb_dim[j] >= 10 and nb_dim[j] >= 0.03 * n}
     for e in ecr:
-        if not e.date or e.role in ("dotations",):
+        if not e.date or e.role in ("dotations",) or e.journal in continus:
             continue
         k = (e.date.month, e.date.day)
         nom = FERIES.get(k) or (FERIES_DEPUIS[k][1] if k in FERIES_DEPUIS and e.date.year >= FERIES_DEPUIS[k][0] else None)
@@ -438,7 +509,8 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
             fer.append((e, f"jour férié ({nom})", e.montant))
     if dim or fer:
         test("A5", "A", "information", "Écritures datées un dimanche ou un jour férié",
-             f"{len(dim)} écriture(s) un dimanche, {len(fer)} un jour férié civil (fêtes religieuses non vérifiées)",
+             f"{len(dim)} écriture(s) un dimanche, {len(fer)} un jour férié civil (fêtes religieuses non vérifiées)"
+             + (f". Journaux mouvementés tous les jours, non examinés : {', '.join(sorted(continus))}" if continus else ""),
              "Une opération datée un jour non ouvré peut révéler une date reconstituée ou une saisie a posteriori", "", "",
              "Comparer à la date de la pièce justificative", dim + fer)
 
@@ -475,6 +547,8 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
         # B2 paires suspectes (le référentiel du cabinet)
         vues = set()
         for i, r in enumerate(paires):
+            if r["sauf"] and any(d.startswith(r["sauf"]) for d in deb):
+                continue
             if any(_correspond(d, *r["debit"]) for d in deb) and any(_correspond(c, *r["credit"]) for c in cre):
                 b2[i].append((e, f"débit {', '.join(sorted(d for d in deb if _correspond(d, *r['debit'])))} / crédit "
                                  f"{', '.join(sorted(c for c in cre if _correspond(c, *r['credit'])))}", e.montant))
@@ -559,8 +633,13 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
     fen = defaultdict(list)
     for e in ecr:
         vus_e = set()
+        # une charge ou une immobilisation n'est retenue que si l'écriture constate une dette (facture) : les frais
+        # prélevés en banque ou sur les encaissements suivent le relevé et se répètent à l'identique
+        facture = any(chiffres(x.compte).startswith("44") and x.credit > TOL for x in e.lignes)
         for l in e.lignes:
             n = chiffres(l.compte)
+            if not facture and not n.startswith("441"):
+                continue
             # risque visé : charge, immobilisation ou facture fournisseur comptée deux fois, ou fournisseur payé deux
             # fois ; les encaissements clients par échéances égales (promotion immobilière) n'en relèvent pas
             if not (n.startswith(("6", "2")) and l.debit > TOL or n.startswith("441")) \
@@ -573,6 +652,8 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
     dbl, deja = [], set()
     for (c, d, cr, lib), items in fen.items():
         items = sorted((x for x in items if x.date), key=lambda x: x.date)
+        if len(items) > 3:
+            continue   # opération répétée à l'identique toute l'année (abonnement, loyer, vente au détail) : pas un doublon
         for e1, e2 in zip(items, items[1:]):
             if e1.cle != e2.cle and (e2.date - e1.date).days <= 7 and e2.cle not in deja:
                 deja.add(e2.cle)
@@ -586,7 +667,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                         continue   # une année n'est pas un numéro de facture
                     refs[(l.compte, t, round(l.credit, 2))].add(e.cle)
     fac = [(par_cle[k], f"facture {t} de {fr(m)} sur {c} enregistrée dans {len(ks)} écritures", m)
-           for (c, t, m), ks in refs.items() if len(ks) > 1 for k in sorted(ks, key=str)[1:]]
+           for (c, t, m), ks in refs.items() if len(ks) == 2 for k in sorted(ks, key=str)[1:]]   # 3 et plus : référence de contrat
     if dbl or fac:
         test("B5", "B", "attention", "Doublons possibles",
              "Charge, immobilisation ou fournisseur : même compte, même montant et même libellé à moins de 7 jours dans des écritures différentes, ou même "
@@ -596,7 +677,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
 
     # B6 extournes autour de la clôture
     if annee:
-        debut_fin = dt.date(annee, 12, 15)
+        debut_fin = fin - dt.timedelta(days=16)
         idx = defaultdict(list)
         for e in ecr:
             for l in e.lignes:
@@ -610,7 +691,11 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                 if chiffres(l.compte)[:1] not in ("6", "7"):
                     continue
                 for o in idx.get((l.compte, round(l.credit, 2), round(l.debit, 2)), []):
-                    if o.cle != e.cle and o.date and abs((o.date - e.date).days) <= 31:
+                    if o.cle == e.cle or not o.date:
+                        continue
+                    # annulation courante dans le même journal de saisie (retour client, avoir), avant la clôture
+                    routine = o.journal == e.journal and e.role in ("ventes", "achats", "banque", "caisse") and max(o.date, e.date) <= fin
+                    if abs((o.date - e.date).days) <= 31 and not routine:
                         ext.append((e, f"{l.compte} {fr(max(l.debit, l.credit))} annulé par {o.ref}", max(l.debit, l.credit)))
                         break
             if re.search(r"extourne|annul|contre ?pass", norm(e.libelle)) and not any(x[0] is e for x in ext):
@@ -622,7 +707,9 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                  "Résultat de l'exercice déplacé", "", "Obtenir les pièces de l'écriture et de son annulation", ext)
 
     # B7 montants juste sous un seuil légal
-    caisse = [(e, l) for e in ecr for l in e.lignes if chiffres(l.compte).startswith("516")]
+    # hors virements internes (caisse vers banque ou autre caisse) : les seuils visent les tiers
+    caisse = [(e, l) for e in ecr for l in e.lignes if chiffres(l.compte).startswith("516")
+              and not all(chiffres(x.compte)[:1] == "5" for x in e.lignes)]
     sous5 = [(e, f"décaissement de {fr(l.credit)}", l.credit) for e, l in caisse if 0.9 * SEUIL_ESPECES <= l.credit <= SEUIL_ESPECES]
     sous20 = [(e, f"encaissement de {fr(l.debit)}", l.debit) for e, l in caisse
               if 0.9 * SEUIL_ENCAISSEMENT <= l.debit < SEUIL_ENCAISSEMENT]
@@ -683,7 +770,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
     rupt = []
     P = profil(gl, exercice)
     for fam, lib in (("ventes", "Ventes"), ("achats", "Achats"), ("externes", "Charges externes"), ("personnel", "Personnel")):
-        vals = [(m["mois"], m.get(fam, 0.0)) for m in P["mois"] if annee is None or m["cle"][0] == annee]
+        vals = [(m["mois"], m.get(fam, 0.0)) for m in P["mois"] if annee is None or debut_ex <= dt.date(m["cle"][0], m["cle"][1], 1) <= fin]
         actifs = [v for _, v in vals if abs(v) > TOL]
         if len(actifs) < 6:
             continue
@@ -700,38 +787,37 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
 
     # =============================================================== D séparation des exercices
     if annee:
-        fin = dt.date(annee, 12, 31)
         for fam, prefs, cote, lib in (("ventes", ("711", "712"), "credit", "Ventes"),
                                       ("achats", ("611", "612", "613", "614"), "debit", "Achats et charges externes")):
             hors = ("6114", "6124", "6147")
             tot = sum(getattr(l, cote) for l in lignes if chiffres(l.compte).startswith(prefs)
-                      and not chiffres(l.compte).startswith(hors) and l.date and l.date.year == annee)
-            der = [(e, l) for e in ecr for l in e.lignes if e.date and dt.date(annee, 12, 27) <= e.date <= fin
+                      and not chiffres(l.compte).startswith(hors) and l.date and debut_ex <= l.date <= fin)
+            der = [(e, l) for e in ecr for l in e.lignes if e.date and j5 <= e.date <= fin
                    and chiffres(l.compte).startswith(prefs) and not chiffres(l.compte).startswith(hors)]
             der.sort(key=lambda x: -getattr(x[1], cote))
             m = sum(getattr(l, cote) for _, l in der)
             if tot > 0 and m > 3 * tot * 5 / 365:
                 test("D1", "D", "attention", f"{lib} concentrées sur les derniers jours de l'exercice",
-                     f"{fr(m)} enregistrés du 27 au 31 décembre, soit {m / tot * 100:.1f} % de l'année pour 1,4 % des jours",
+                     f"{fr(m)} enregistrés du {j5:%d/%m} au {fin:%d/%m/%Y}, soit {m / tot * 100:.1f} % de l'exercice pour 1,4 % des jours",
                      "Risque de rattachement à l'exercice (CGNC, principe de spécialisation des exercices) : livraison ou service rendu après la clôture ?",
                      "Chiffre d'affaires ou charges déplacés d'un exercice à l'autre", "",
-                     "Rapprocher les factures des bons de livraison et des pièces de janvier",
+                     "Rapprocher les factures des bons de livraison et des pièces du mois suivant la clôture",
                      [(e, f"{l.compte} {fr(getattr(l, cote))}", getattr(l, cote)) for e, l in der if getattr(l, cote) > TOL])
         od_fin = [(e, e.libelle, e.montant) for e in ecr if e.role == "operations_diverses" and e.date
-                  and dt.date(annee, 12, 29) <= e.date <= fin and any(chiffres(l.compte)[:1] in ("6", "7") for l in e.lignes)
+                  and fin - dt.timedelta(days=2) <= e.date <= fin and any(chiffres(l.compte)[:1] in ("6", "7") for l in e.lignes)
                   and not any(chiffres(l.compte).startswith(("28", "29", "39", "15", "45", "49", "59", "3491", "4491", "3427", "4417", "6114", "6124", "713"))
                               for l in e.lignes)]
         if od_fin:
             test("D2", "D", "attention", "Écritures manuelles de résultat des derniers jours",
-                 f"{len(od_fin)} opération(s) diverse(s) du 29 au 31 décembre touchant le résultat, hors inventaire courant "
+                 f"{len(od_fin)} opération(s) diverse(s) des 3 derniers jours de l'exercice touchant le résultat, hors inventaire courant "
                  "(amortissements, provisions, stocks, régularisations)",
                  "Ajustements de dernière minute : à justifier un par un", "Résultat fiscal à vérifier", "",
                  "Obtenir la justification de chaque écriture", od_fin)
-        janv = [(e, f"{l.compte} {fr(l.debit)}", l.debit) for e in ecr if e.date and e.date.year == annee and e.date.month == 1
+        janv = [(e, f"{l.compte} {fr(l.debit)}", l.debit) for e in ecr if e.date and (e.date.year, e.date.month) == (debut_ex.year, debut_ex.month)
                 for l in e.lignes if chiffres(l.compte).startswith(("711", "712")) and l.debit > TOL]
         if janv:
-            test("D3", "D", "information", "Avoirs sur ventes en janvier",
-                 f"{len(janv)} annulation(s) de ventes en janvier {annee} : elles peuvent concerner des ventes de {annee - 1}",
+            test("D3", "D", "information", "Avoirs sur ventes le premier mois de l'exercice",
+                 f"{len(janv)} annulation(s) de ventes en {debut_ex:%m/%Y} : elles peuvent concerner des ventes de l'exercice précédent",
                  "Si la vente annulée date de l'exercice précédent, le produit de cet exercice était surévalué",
                  "Rectification possible de l'exercice précédent", "", "Rapprocher chaque avoir de la facture d'origine", janv)
 

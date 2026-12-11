@@ -113,7 +113,7 @@ CLES = {
     "credit": ("credit", "crediteur", "cred"),
     "solde": ("solde", "balance"),
     "date": ("date",),
-    "journal": ("journal", "jnl", "code journal", "jal", "code j", "cj", "code jal", "code jnl"),
+    "journal": ("journal", "jnl", "code journal", "jal", "code j", "cj", "c j", "code jal", "code jnl"),
     "piece": ("piece", "n piece", "num piece", "document", "ecriture", "folio"),
     "contrepartie": ("c partie", "contrepartie", "contre partie", "cpartie"),
     "lettrage": ("lettrage", "lettre", "let"),
@@ -133,6 +133,8 @@ def _role(cellule: str) -> str | None:
     if not c:
         return None
     mots = c.split()
+    if c.startswith("libelle"):
+        return "libelle"   # « Libellé écriture » n'est pas un numéro d'écriture
     # ordre : les rôles les plus spécifiques d'abord
     for role in ("contrepartie", "debit", "credit", "journal", "piece", "lettrage", "date", "libelle",
                  "sens", "montant", "solde", "compte"):
@@ -400,7 +402,17 @@ def lire_grand_livre(chemin: str, feuille: str | None = None, colonnes: dict | N
                      ligne_entete: int | None = None, journaux_an: list[str] | None = None) -> GrandLivre:
     lignes, feuille_lue, _ = lire_tableau(chemin, feuille)
     gl = GrandLivre()
-    if colonnes:
+    rangs = None
+    blocs = None if colonnes or ligne_entete else aplatir_blocs(lignes)
+    if blocs:
+        lignes, rangs, idx, libs = blocs
+        gl.libelles.update(libs)
+        debut = 0
+        gl.notes.append("Grand livre présenté par blocs (le compte en ligne-titre, ses écritures dessous) : colonnes "
+                        "reconnues d'après leur contenu ("
+                        + ", ".join(k for k, v in sorted(idx.items(), key=lambda x: x[1]))
+                        + "). Les lignes de total sont ignorées.")
+    elif colonnes:
         idx = {k: _lettre_vers_index(v) for k, v in colonnes.items()}
         debut = ligne_entete or 1
     else:
@@ -430,7 +442,8 @@ def lire_grand_livre(chemin: str, feuille: str | None = None, colonnes: dict | N
         return l[i] if i is not None and i < len(l) else None
 
     courant, lib_courant = "", ""
-    for rang, l in enumerate(lignes[debut:], start=debut + 1):
+    for pos, l in enumerate(lignes[debut:], start=debut):
+        rang = rangs[pos] if rangs else pos + 1
         if not any(v not in (None, "") for v in l):
             continue
         num = ""
@@ -471,13 +484,49 @@ def lire_grand_livre(chemin: str, feuille: str | None = None, colonnes: dict | N
     return gl
 
 
+def aplatir_blocs(lignes: list[list]):
+    """Grand livre imprimé par blocs (Sage « Grand-livre des comptes ») : une ligne-titre porte le compte et son
+    intitulé, les écritures suivent avec la date en première colonne, puis des lignes « Total compte ».
+
+    Rend (lignes à plat avec le compte en tête, rangs d'origine, colonnes devinées, intitulés), ou None si la
+    feuille n'a pas cette forme. Les cellules fusionnées décalent les colonnes par rapport à l'en-tête : on ne
+    s'y fie pas, les colonnes sont reconnues d'après leur contenu."""
+    def vide(v):
+        return v in (None, "")
+    plat, rangs, libs, courant = [], [], {}, ""
+    for i, l in enumerate(lignes):
+        if not l or vide(l[0]):
+            continue
+        c0 = l[0]
+        if une_date(c0) is not None and not isinstance(c0, (int, float)):
+            if courant:
+                plat.append([courant] + list(l))
+                rangs.append(i + 1)
+            continue
+        t = str(int(c0)) if isinstance(c0, float) and c0.is_integer() else str(c0).strip()
+        reste = [v for v in l[1:] if not vide(v)]
+        if re.fullmatch(r"\d{3,}\w*", t) and len(reste) <= 2 and not any(isinstance(v, (int, float)) for v in reste) \
+                and not any(une_date(v) is not None for v in reste):
+            courant = t
+            libs.setdefault(t, " ".join(str(v).strip() for v in reste))
+    if len(plat) < 10 or len(libs) < 3:
+        return None
+    n = max(len(l) for l in plat)
+    garde = [j for j in range(n) if sum(1 for l in plat if j < len(l) and not vide(l[j])) > 0.002 * len(plat)]
+    plat = [[l[j] if j < len(l) else None for j in garde] for l in plat]
+    idx = deviner_colonnes_gl(plat)
+    if idx is None:
+        return None
+    return plat, rangs, idx, libs
+
+
 def deviner_colonnes_gl(lignes: list[list]) -> dict | None:
     """Reconnaît les colonnes d'un grand livre sans en-tête d'après leur contenu.
 
     Cherche : un compte (4 chiffres ou plus), une date, deux colonnes de montants rarement remplies
     ensemble (débit, crédit), puis parmi le reste le journal (peu de codes courts différents), la pièce
     (beaucoup de valeurs courtes), le libellé (texte le plus long) et le lettrage (peu rempli)."""
-    rows = [l for l in lignes if l and re.match(r"^\s*\d{4,}", str(l[0] if l[0] is not None else ""))
+    rows = [l for l in lignes if l and re.match(r"^\s*\d{3,}", str(l[0] if l[0] is not None else ""))
             and any(une_date(v) for v in l[1:4])][:400]
     if len(rows) < 10:
         return None
@@ -495,7 +544,7 @@ def deviner_colonnes_gl(lignes: list[list]) -> dict | None:
         nv = [v for v in vs if rempli(v)]
         stats.append({
             "rempli": len(nv) / len(rows),
-            "compte": sum(bool(re.match(r"^\d{4,}\w*$", str(v).strip())) for v in nv) / max(len(nv), 1),
+            "compte": sum(bool(re.match(r"^\d{3,}\w*$", str(v).strip())) for v in nv) / max(len(nv), 1),
             "date": sum(une_date(v) is not None for v in nv) / max(len(nv), 1),
             "num": sum(isinstance(v, (int, float)) or bool(re.match(r"^-?[\d\s.,]+$", str(v).strip())) for v in nv) / max(len(nv), 1),
             "distinct": len({str(v).strip() for v in nv}),
@@ -560,9 +609,13 @@ def _profiler_journaux(gl: GrandLivre, journaux_an: list[str] | None) -> None:
             if role is None and sans_gestion and libs_an > 0.8:
                 role = "a_nouveau"
         if role is None:
-            if part(("514", "554")) >= 0.3:
+            # part en montant : un journal de trésorerie centralisé n'a que quelques lignes de banque ou de caisse,
+            # mais elles portent la moitié des montants
+            vol = sum(l.debit + l.credit for l in ls) or 1
+            poids = lambda pref: sum(l.debit + l.credit for l in ls if chiffres(l.compte).startswith(pref)) / vol
+            if part(("514", "554")) >= 0.3 or poids(("514", "554")) >= 0.35:
                 role = "banque"
-            elif part("516") >= 0.3:
+            elif part("516") >= 0.3 or poids("516") >= 0.35:
                 role = "caisse"
             elif part(("617", "443", "444")) >= 0.5:
                 role = "paie"

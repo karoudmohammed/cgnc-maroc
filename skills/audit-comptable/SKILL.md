@@ -32,6 +32,8 @@ Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"`.
 Avec un grand livre, le classeur gagne quatre feuilles : « Anomalies du grand livre », « Écritures à examiner », « Profil du grand livre » et « Benford ». Le JSON les résume dans `grand_livre` (`tests`, `prioritaires`, `benford`, `regroupement`).
 
 - Lecture : un export sans ligne d'en-tête est reconnu d'après le contenu des colonnes (la note du JSON dit quelles colonnes ont été retenues : faites-la confirmer). Une pièce scindée en deux numéros consécutifs le même jour est réunie ; un journal de trésorerie à contrepartie centralisée (une ligne par pièce, la banque ou la caisse passée en totaux) est reconnu et sa contrepartie est prise en compte. `regroupement` le signale.
+- Un grand livre imprimé par blocs (Sage « Grand-livre des comptes » : le compte en ligne-titre, ses écritures dessous, des lignes « Total compte ») est lu tel quel. L'exercice décalé (du 1er juillet au 30 juin, par exemple) est reconnu d'après les mois mouvementés : les tests de clôture portent sur les vrais derniers jours de l'exercice.
+- Usages reconnus et non signalés : numérotation des pièces recommencée chaque mois (A3 en information), journaux mouvementés tous les jours y compris le dimanche (écartés de A5), frais prélevés sur un encaissement client, abonnements et ventes au détail répétés à l'identique.
 - Un grand livre partiel (grand livre des tiers, sélection de comptes : classes absentes ou écart débit - crédit de plus de 1 %) est signalé par A0 ; les tests qui lisent une écriture entière n'y sont pas faits.
 - Les régularisations de moins de 10 DH restent listées mais en fin de classement, sauf si elles déséquilibrent l'écriture.
 

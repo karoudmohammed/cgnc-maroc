@@ -53,11 +53,11 @@
 3453|D|51,738,7|Acomptes d'impôt sur les résultats versés, ou retenue à la source subie sur les produits financiers et imputable sur l'impôt|Acompte constaté sans paiement|CGNC (345)
 3453|C|4453|Acomptes soldés par l'impôt dû|Acompte soldé par un autre compte|CGNC (345)
 3455|D|441,448,1486,51,55,4463,342,348,345|TVA récupérable sur factures d'achats|TVA récupérable sans facture ni paiement|fiche 4411
-3455|C|4456,4455,3456,345,6,2,3455|TVA récupérable soldée lors de la déclaration (TVA due, TVA facturée, crédit de TVA), ou réintégrée en charge si non déductible|TVA récupérable soldée par un compte inattendu|CGNC (345)
+3455|C|4456,4455,3456,345,6,2,3455,441|TVA récupérable soldée lors de la déclaration (TVA due, TVA facturée, crédit de TVA), annulée par un avoir fournisseur, ou réintégrée en charge si non déductible|TVA récupérable soldée par un compte inattendu|CGNC (345)
 3456|D|4456,4455,3455,345|Crédit de TVA constaté lors de la déclaration|Crédit de TVA par un autre compte|CGNC (345)
 3463|D|51,55,4463,342|Avance consentie à un associé|Avance à un associé par une contrepartie inattendue|usage
 3481|D|751|Créance sur cession d'immobilisation (prix de cession)|Créance de cession sans produit de cession|CGNC (348)
-3491|D|6|Charges constatées d'avance, débitées à la clôture par le crédit des charges|Charges constatées d'avance contre un compte qui n'est pas une charge|CGNC (349)
+3491|D|6,441,51|Charges constatées d'avance, débitées à la clôture par le crédit des charges, ou directement à la facture|Charges constatées d'avance contre un compte qui n'est pas une charge|CGNC (349)
 3491|C|6|Contre-passation à l'ouverture|Contre-passation par un autre compte|CGNC (349)
 35|D|51,55,441,448,348|Titres de placement acquis|Acquisition sans décaissement|usage
 35|C|3482,51,6385,7385|Titres cédés (créance 3482, plus ou moins-value nette)|Sortie de titres inattendue|CGNC (348)
@@ -93,7 +93,7 @@
 6|C|441,448,51,55,349,6,342,3455,7197,4463,4417,443,444,445|Charge diminuée par un avoir fournisseur, une régularisation ou un reclassement|Charge diminuée par un compte inattendu (produit, capitaux propres, immobilisation)|usage
 6114,6124|D|31,32|Variation de stocks : stock initial annulé|Variation de stocks contre un compte qui n'est pas un stock|fiche 6114
 6114,6124|C|31,32|Variation de stocks : stock final constaté|Variation de stocks contre un compte qui n'est pas un stock|fiche 6114
-617|D|4432,4437,443,444,445,51,55,343,4463,617,441|Charges de personnel constatées par la paie|Charge de personnel contre un compte inattendu|usage
+617|D|4432,4437,443,444,445,51,55,343,4463,617,441,349|Charges de personnel constatées par la paie|Charge de personnel contre un compte inattendu|usage
 619,639,659|D|28,29,15,39,45,49,59,135,13|Dotations : la contrepartie est un amortissement ou une provision (rubriques 15, 28, 29, 39, 45, 59)|Dotation qui ne crée ni amortissement ni provision|CGNC (639)
 651|D|2|Valeur nette d'amortissements de l'immobilisation sortie|VNA sans sortie d'immobilisation|CGNC (rubrique 23)
 6182,6585|D|342,34,6182,6585,4455|Créance passée en perte|Perte sur créance sans créance soldée|CGNC (342)
