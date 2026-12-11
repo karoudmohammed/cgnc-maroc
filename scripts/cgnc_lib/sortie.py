@@ -497,7 +497,7 @@ def _ligne_var(f: Feuille, lib, a, b, st="", ret=0):
 def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict], risques: list[dict],
                  journaux: dict | None, fiscaux: list[dict] | None = None, ctl_fiscaux: list[dict] | None = None,
                  echeances: list[tuple] | None = None, bal=None, bal_n1=None, profil_gl: dict | None = None,
-                 anomalies_gl: dict | None = None) -> None:
+                 anomalies_gl: dict | None = None, trace: dict | None = None) -> None:
     wb = Workbook()
     wb.remove(wb.active)
     sous = f"{societe} — exercice {exercice}"
@@ -657,6 +657,16 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
                      ("Écritures à examiner", "Une ligne par écriture signalée, classée par score : les pièces à demander en priorité."),
                      ("Profil du grand livre", "Volumes, saisonnalité, opérations diverses, fin d'exercice, concentration des tiers."),
                      ("Benford", "Distribution des premiers chiffres des montants comparée à la loi de Benford.")]
+    if trace:
+        _feuille_tracabilite(wb, sous, trace)
+        feuilles.append(("Traçabilité", "Version du plugin, fichiers lus et leur empreinte, options, réglages et éditions des textes : "
+                                        "de quoi refaire le même audit plus tard."))
+        if trace.get("alerte_edition"):
+            messages.insert(0, trace["alerte_edition"])
+        if trace.get("secteur"):
+            messages.append(f"Profil de secteur appliqué aux contreparties : {trace['secteur']}.")
+        if trace.get("decisions_reprises"):
+            messages.append(f"{trace['decisions_reprises']} écriture(s) déjà revue(s) lors d'un audit précédent, classée(s) en fin de liste.")
     _sommaire(wb, "Audit comptable et fiscal", societe, exercice, [], feuilles, messages,
               ["Couleurs : rouge = anomalie ou risque élevé ; orange = à vérifier ou risque moyen ; vert = risque faible ; "
                "bleu = information.",
@@ -667,7 +677,41 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
 
 
 # ------------------------------------------------------------------ grand livre : statistiques et anomalies
-GROUPES_GL = {"A": "Intégrité", "B": "Inhabituelle", "C": "Statistique", "D": "Séparation", "E": "Tiers"}
+GROUPES_GL = {"F": "Comparaison N-1", "A": "Intégrité", "B": "Inhabituelle", "C": "Statistique", "D": "Séparation", "E": "Tiers"}
+
+
+def _feuille_tracabilite(wb: Workbook, sous: str, t: dict) -> None:
+    f = Feuille(wb, "Traçabilité", "Traçabilité de l'audit", sous, ["Élément", "Valeur", "Détail"], [38, 60, 70], enroule=(1, 2),
+                intro="Ce qu'il faut pour refaire le même audit : la version du plugin, les fichiers lus (l'empreinte SHA-256 "
+                      "change si le fichier change), les options, les réglages modifiés et l'état des règles.")
+    f.section("Exécution")
+    f.ligne(["Plugin maroc-revue-comptable", f"version {t['version']}", ""])
+    f.ligne(["Date de l'audit", t["date"], ""])
+    if t.get("periode"):
+        f.ligne(["Exercice retenu", t["periode"], "Déduit des mois mouvementés du grand livre"])
+    if t.get("secteur"):
+        f.ligne(["Profil de secteur", t["secteur"], "data/secteurs.txt ; option --secteur pour le changer"])
+    for k, v in t.get("options", {}).items():
+        f.ligne([f"Option {k}", str(v), ""])
+    f.section("Fichiers lus")
+    for x in t.get("fichiers", []):
+        f.ligne([x["role"], x["nom"], f"{x['taille']:,} octets ; SHA-256 {x['sha256']}".replace(",", " ")])
+    for n in t.get("lecture", []):
+        f.ligne(["Note de lecture", n, ""])
+    f.section("Réglages des tests")
+    if t.get("seuils_modifies"):
+        for k, v in t["seuils_modifies"].items():
+            f.ligne([k, f"{v['valeur_de_la_mission']:g}", f"valeur du plugin : {v['valeur_du_plugin']:g}"], fonds={1: "orange"})
+    else:
+        f.ligne(["Seuils", "Valeurs du plugin (data/seuils.txt), sans modification", ""])
+    f.section("Textes et règles")
+    if t.get("alerte_edition"):
+        f.ligne(["Attention", t["alerte_edition"], ""], fonds={0: "orange"})
+    for k, v in t.get("referentiel", {}).items():
+        f.ligne([k, v, ""])
+    for n, h in t.get("empreintes_des_regles", {}).items():
+        f.ligne([f"data/{n}", h, "empreinte du fichier de règles (12 premiers caractères du SHA-256)"])
+    f.fin()
 
 
 def _feuilles_grand_livre(wb: Workbook, sous: str, P: dict | None, A: dict) -> None:
@@ -693,15 +737,19 @@ def _feuilles_grand_livre(wb: Workbook, sous: str, P: dict | None, A: dict) -> N
 
     f = Feuille(wb, "Écritures à examiner", "Écritures à examiner, par priorité", sous,
                 ["Score", "Journal", "Pièce", "Date", "Libellé", "Comptes débités", "Comptes crédités", "Montant",
-                 "Tests", "Pourquoi"],
-                [7, 9, 12, 11, 36, 22, 22, 15, 10, 80], filtre=True, enroule=(4, 5, 6, 9),
+                 "Tests", "Pourquoi", "Décision du réviseur"],
+                [7, 9, 12, 11, 36, 22, 22, 15, 10, 80, 40], filtre=True, enroule=(4, 5, 6, 9, 10),
                 intro="Score = gravité la plus forte (3 anomalie, 2 à vérifier, 1 information) + sensibilité du compte par "
                       "nature (2 élevée, 1 moyenne) + 1 par test supplémentaire sur la même écriture. Le montant ne sert "
-                      "qu'à départager deux écritures de même score. Commencez par les scores de 5 et plus.")
+                      "qu'à départager deux écritures de même score. Commencez par les scores de 5 et plus. "
+                      "Notez votre conclusion dans « Décision du réviseur » (justifiée, à corriger, pièce demandée…) : au "
+                      "prochain audit, passez ce classeur avec --revues et vos décisions seront reprises, les écritures "
+                      "déjà revues étant classées en fin de liste.")
     for e in A["ecritures"]:
         f.ligne([e["score"], e["journal"], e["piece"], str(e["date"] or ""), e["libelle"], e["debits"], e["credits"],
-                 _v(e["montant"]), e["tests"], e["detail"]],
-                fonds={0: "rouge" if e["score"] >= 5 else "orange" if e["score"] >= 3 else None}, formats={0: "0"})
+                 _v(e["montant"]), e["tests"], e["detail"], e.get("revue", "")],
+                fonds={0: None if e.get("revue") else "rouge" if e["score"] >= 5 else "orange" if e["score"] >= 3 else None},
+                formats={0: "0"})
     if not A["ecritures"]:
         f.note("Aucune écriture signalée.")
     f.fin()

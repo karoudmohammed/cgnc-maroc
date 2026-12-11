@@ -153,23 +153,47 @@ def cmd_audit(a):
     ech = F.echeancier(a.exercice, -travail.somme(("711", "712")))
     sortie = a.sortie or "audit_cgnc.xlsx"
     prof = anom = None
+    from cgnc_lib import reglages as R
+    import datetime as dt
+    if a.seuils:
+        R.remplacer_seuils(a.seuils)
     if gl is not None:
         from cgnc_lib import grand_livre as GL
+        revues = GL.lire_revues(a.revues) if a.revues else None
+        gl1 = L.lire_grand_livre(a.gl_n1, a.feuille_gl_n1) if a.gl_n1 else None
         prof = GL.profil(gl, a.exercice)
-        anom = GL.anomalies(gl, travail, a.exercice)
+        anom = GL.anomalies(gl, travail, a.exercice, a.secteur, revues, gl1)
+    annee = anom["annee"] if anom else (int(a.exercice[-4:]) if a.exercice[-4:].isdigit() else None)
+    fichiers = [(lib, ch) for lib, ch in (("Grand livre", a.gl), ("Balance", a.balance), ("Balance N-1", a.balance_n1),
+                                          ("Grand livre N-1", a.gl_n1), ("Décisions reprises de", a.revues),
+                                          ("Réglages de la mission", a.seuils)) if ch]
+    trace = {"version": R.version(), "date": dt.datetime.now().strftime("%d/%m/%Y %H:%M"),
+             "fichiers": [{"role": lib, "nom": os.path.basename(ch), "taille": os.path.getsize(ch), "sha256": R.empreinte(ch)}
+                          for lib, ch in fichiers],
+             "options": {k: v for k, v in vars(a).items() if v not in (None, "", False) and k not in ("f", "cmd")
+                         and k not in ("gl", "balance", "balance_n1", "gl_n1", "revues", "seuils", "sortie")},
+             "secteur": (anom["secteur"] + (" (déduit du grand livre)" if anom["secteur_devine"] else " (indiqué)")) if anom else "",
+             "periode": f"du {anom['periode'][0]:%d/%m/%Y} au {anom['periode'][1]:%d/%m/%Y}" if anom and anom.get("periode") else "",
+             "lecture": gl.notes if gl is not None else [],
+             "seuils_modifies": {k: {"valeur_du_plugin": v[0], "valeur_de_la_mission": v[1]} for k, v in R.seuils_modifies().items()},
+             "referentiel": R.referentiel(), "empreintes_des_regles": R.empreintes_referentiels(),
+             "alerte_edition": R.alerte_edition(annee),
+             "decisions_reprises": anom["revues"] if anom else 0}
     ecrire_audit(sortie, a.societe, a.exercice, constats, risques, gl.journaux if gl else None, fiscaux, ctl_f, ech,
-                 travail, b1, prof, anom)
+                 travail, b1, prof, anom, trace)
     resume_gl = None
     if anom is not None:
-        resume_gl = {"regroupement": anom["mode"],
+        resume_gl = {"regroupement": anom["mode"], "secteur": trace["secteur"], "periode": trace["periode"],
+                     "decisions_reprises": anom["revues"],
                      "tests": [{k: t[k] for k in ("ref", "gravite", "titre", "nombre", "montant")} for t in anom["tests"]],
                      "ecritures_a_examiner": len(anom["ecritures"]),
                      "prioritaires": [{k: e[k] for k in ("score", "journal", "piece", "date", "montant", "detail")}
-                                      for e in anom["ecritures"][:15]],
+                                      for e in anom["ecritures"][:15] if not e["revue"]],
                      "benford": prof["benford"].get("conclusion")}
     print(json.dumps({"fichier": os.path.abspath(sortie), "constats": constats, "risques": risques,
                       "controles_fiscaux": ctl_f, "risques_fiscaux": len(fiscaux),
-                      "journaux": gl.journaux if gl else None, "grand_livre": resume_gl},
+                      "journaux": gl.journaux if gl else None, "grand_livre": resume_gl,
+                      "tracabilite": {k: trace[k] for k in ("version", "date", "fichiers", "seuils_modifies", "alerte_edition")}},
                      ensure_ascii=False, indent=1, default=str))
 
 
@@ -232,6 +256,12 @@ def main():
         s = sp.add_parser(nom); communs(s); s.set_defaults(f=f)
         if nom == "liasse":
             s.add_argument("--modele", required=True)
+        if nom == "audit":
+            s.add_argument("--secteur", default="", help="profil de data/secteurs.txt (general, immobilier…) ; déduit du grand livre si absent")
+            s.add_argument("--seuils", help="fichier de réglages de la mission (mêmes clés que data/seuils.txt)")
+            s.add_argument("--revues", help="classeur d'audit précédent dont la colonne « Décision du réviseur » est reprise")
+            s.add_argument("--gl-n1", dest="gl_n1", help="grand livre de l'exercice précédent, pour la comparaison")
+            s.add_argument("--feuille-gl-n1", dest="feuille_gl_n1")
     s = sp.add_parser("compte"); s.add_argument("numeros", nargs="+"); s.set_defaults(f=cmd_compte)
     a = p.parse_args()
     if a.cmd == "liasse" and not a.sortie:

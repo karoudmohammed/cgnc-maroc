@@ -1,0 +1,58 @@
+# Jours fériés au Maroc, utilisés par le test A5 (écritures datées un jour non ouvré).
+# Fêtes civiles : jour-mois|nom|depuis l'année (facultatif). Elles reviennent chaque année.
+# Fêtes religieuses : AAAA-MM-JJ|nom. Elles suivent le calendrier lunaire et sont fixées par l'observation
+# du croissant : les dates ci-dessous peuvent s'écarter d'un jour de la date réellement chômée.
+# Le test les signale donc « à un jour près » et reste une simple information. Ajoutez chaque année les
+# dates annoncées par le ministère des Habous et des Affaires islamiques.
+01-01|Nouvel an
+01-11|Manifeste de l'indépendance
+01-14|Nouvel an amazigh|2024
+05-01|Fête du travail
+07-30|Fête du trône
+08-14|Oued Eddahab
+08-20|Révolution du roi et du peuple
+08-21|Fête de la jeunesse
+11-06|Marche verte
+11-18|Fête de l'indépendance
+2021-05-13|Aïd al-Fitr
+2021-05-14|Aïd al-Fitr
+2021-07-21|Aïd al-Adha
+2021-07-22|Aïd al-Adha
+2021-08-10|1er Moharram
+2021-10-19|Aïd al-Mawlid
+2021-10-20|Aïd al-Mawlid
+2022-05-02|Aïd al-Fitr
+2022-05-03|Aïd al-Fitr
+2022-07-10|Aïd al-Adha
+2022-07-11|Aïd al-Adha
+2022-07-30|1er Moharram
+2022-10-09|Aïd al-Mawlid
+2022-10-10|Aïd al-Mawlid
+2023-04-22|Aïd al-Fitr
+2023-04-23|Aïd al-Fitr
+2023-06-29|Aïd al-Adha
+2023-06-30|Aïd al-Adha
+2023-07-19|1er Moharram
+2023-09-28|Aïd al-Mawlid
+2023-09-29|Aïd al-Mawlid
+2024-04-10|Aïd al-Fitr
+2024-04-11|Aïd al-Fitr
+2024-06-17|Aïd al-Adha
+2024-06-18|Aïd al-Adha
+2024-07-08|1er Moharram
+2024-09-16|Aïd al-Mawlid
+2024-09-17|Aïd al-Mawlid
+2025-03-31|Aïd al-Fitr
+2025-04-01|Aïd al-Fitr
+2025-06-07|Aïd al-Adha
+2025-06-08|Aïd al-Adha
+2025-06-27|1er Moharram
+2025-09-05|Aïd al-Mawlid
+2025-09-06|Aïd al-Mawlid
+2026-03-20|Aïd al-Fitr
+2026-03-21|Aïd al-Fitr
+2026-05-27|Aïd al-Adha
+2026-05-28|Aïd al-Adha
+2026-06-17|1er Moharram
+2026-08-26|Aïd al-Mawlid
+2026-08-27|Aïd al-Mawlid

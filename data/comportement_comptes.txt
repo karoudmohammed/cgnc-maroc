@@ -22,8 +22,8 @@
 1319|D|7577|Quote-part de subvention virée au résultat par le compte 7577|Quote-part virée par un autre compte|usage
 135|C|6594|Provisions réglementées dotées par les dotations non courantes|Provision réglementée dotée par un autre compte|usage
 135|D|7594|Provisions réglementées reprises|Reprise par un autre compte|usage
-1481|C|51,55,1481,2,4481,441,313|Emprunt encaissé, consolidé ou décaissé directement au fournisseur (crédit promoteur)|Emprunt constaté sans encaissement ni immobilisation financée|usage
-1481|D|51,55,1481,4481,111,4463,6311|Emprunt remboursé ou converti|Emprunt soldé sans décaissement : abandon de créance ou compensation à justifier|usage
+1481|C|51,55,1481,2,4481|Emprunt encaissé ou consolidé|Emprunt constaté sans encaissement ni immobilisation financée|usage
+1481|D|51,55,1481,4481,111,4463|Emprunt remboursé ou converti|Emprunt soldé sans décaissement : abandon de créance ou compensation à justifier|usage
 15|C|619,639,659,15|Provision pour risques et charges dotée|Provision dotée sans passer par une dotation (résultat non affecté)|CGNC (639)
 15|D|719,739,759,15,6|Provision reprise ou utilisée|Provision soldée sans reprise|CGNC (7194 à 7196)
 
@@ -42,8 +42,6 @@
 
 # ---------------------------------------------------------------- Classe 3
 31|D|6114,6124,713,611,612,441,31|Stock final constaté par la variation de stocks (inventaire intermittent)|Stock augmenté par un compte qui n'est ni une variation ni un achat|fiche 6114, 3111
-313|D|713,313,6,441,448,4417,51,148,2,4457|Produits en cours : coûts incorporés par la variation de stocks ou directement (inventaire permanent, promotion immobilière), y compris la TVA due sur livraison à soi-même|En-cours augmenté par un compte inattendu|fiche 6114 par analogie et usage (promotion immobilière)
-313|C|713,313,7,6|En-cours sortis par la variation de stocks ou à la livraison|En-cours diminué sans variation de stocks ni vente : sortie à justifier|usage (promotion immobilière)
 31|C|6114,6124,713,611,612,31|Stock initial annulé par la variation de stocks|Stock diminué sans variation de stocks : sortie non expliquée|fiche 6114, 3111
 3421|D|711,712,718,4455,4425,342,751,7,3481,51|Client débité des factures de vente (HT au 711-712, TVA au 4455)|Client débité sans vente ni TVA : refacturation, compensation ou erreur|CGNC (342)
 3421|C|51,55,711,712,7119,7129,3425,3424,3423,4421,342,6182,6585|Client crédité par les règlements, les avoirs (711-712), les effets (3425), les RRR (7119, 7129) ou les avances (4421)|Créance éteinte sans encaissement, avoir ni perte : compensation ou abandon à justifier|CGNC (342)
@@ -65,7 +63,7 @@
 # ---------------------------------------------------------------- Classe 4
 4411|C|6,!6119,!6129,!6149,2,3,3413,3455,4411,4415,1486,4417|Fournisseur crédité des factures TTC (charges HT et TVA récupérable)|Dette fournisseur créée sans charge, immobilisation ni TVA|fiche 4411
 4411|D|51,55,4415,6119,6129,6149,3411,4411,445,3455,6,148|Fournisseur débité par les règlements, les effets (4415), les RRR obtenus (6119, 6129, 6149), les avances (3411), les avoirs|Dette fournisseur éteinte sans paiement, effet ni avoir : compensation ou abandon à justifier|fiche 4411
-4417|C|6,2,3,3455,345|Facture non parvenue constatée à la clôture|FNP contre un compte inattendu|usage
+4417|C|6,2,3455,345|Facture non parvenue constatée à la clôture|FNP contre un compte inattendu|usage
 4432|C|617,4432|Rémunérations dues constatées par la paie|Rémunérations dues sans charge de personnel|usage
 4432|D|51,55,343,4434,445,444,4432|Salaires payés|Salaires dus soldés sans paiement|usage
 4441|C|617,4432|Cotisations CNSS constatées|Cotisation constatée sans paie|usage
@@ -89,7 +87,7 @@
 5161|C|6,441,443,444,343,51,3455,445,4463,3463,4465,2|Décaissements en espèces (charges, fournisseurs, salaires, dépôt en banque)|Sortie d'espèces vers une contrepartie inattendue|usage
 
 # ---------------------------------------------------------------- Classe 6
-6|D|441,448,51,55,349,6,4463,3463,4417,4432,443,444,445,343,1486,3455,2,15,28,29,39,45,49,59,13,342,4481,5,348,713|Charge enregistrée contre un fournisseur, la trésorerie, une dette sociale ou fiscale, ou une régularisation|Charge enregistrée contre un compte inattendu|fiche 4411 et usage
+6|D|441,448,51,55,349,6,4463,3463,4417,4432,443,444,445,343,1486,3455,2,15,28,29,39,45,49,59,13,342,4481,5,348|Charge enregistrée contre un fournisseur, la trésorerie, une dette sociale ou fiscale, ou une régularisation|Charge enregistrée contre un compte inattendu|fiche 4411 et usage
 6|C|441,448,51,55,349,6,342,3455,7197,4463,4417,443,444,445|Charge diminuée par un avoir fournisseur, une régularisation ou un reclassement|Charge diminuée par un compte inattendu (produit, capitaux propres, immobilisation)|usage
 6114,6124|D|31,32|Variation de stocks : stock initial annulé|Variation de stocks contre un compte qui n'est pas un stock|fiche 6114
 6114,6124|C|31,32|Variation de stocks : stock final constaté|Variation de stocks contre un compte qui n'est pas un stock|fiche 6114
@@ -105,7 +103,7 @@
 711,712|C|342,51,55,4421,711,712,3427,4491|Ventes : facture au client (3421) ou vente au comptant (trésorerie)|Vente constatée sans client ni encaissement : compensation, échange ou opération fictive|CGNC (342)
 711,712|D|342,51,55,711,712,4455|Avoir sur vente (retour de marchandises) au crédit du client|Vente diminuée sans avoir au client|CGNC (342)
 7119,7129|D|342,51|RRR accordés hors facture, au crédit du client|RRR accordés sans client|CGNC (342)
-713|C|3,6|Variation des stocks de produits : stock final, ou coûts incorporés aux en-cours (promotion immobilière)|Variation contre un compte qui n'est pas un stock|fiche 6114 par analogie
+713|C|3|Variation des stocks de produits : stock final|Variation contre un compte qui n'est pas un stock|fiche 6114 par analogie
 713|D|3|Variation des stocks de produits : stock initial|Variation contre un compte qui n'est pas un stock|fiche 6114 par analogie
 714|C|2|Immobilisation produite par l'entreprise pour elle-même|Production immobilisée sans immobilisation|CGNC (7197)
 716|C|3451,51|Subvention d'exploitation reçue ou à recevoir|Subvention sans créance sur l'État ni encaissement|CGNC (716)

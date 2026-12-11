@@ -40,6 +40,7 @@ Si une installation est refusée par l'utilisateur ou bloquée par la politique 
 ## 4. Ce qui ne s'installe pas
 
 - **Excel** : nécessaire seulement pour remplir la liasse (`liasse`), et seulement sous Windows. S'il manque, les autres commandes fonctionnent ; propose la feuille « Balance N » du classeur d'états, au format de la liasse, à coller à la main.
+- **Fichiers .xls** (ancien format) : lus par conversion avec Excel (Windows) ou LibreOffice s'il est installé, ou directement si la bibliothèque `xlrd` est présente (`pip install xlrd`, avec l'accord de l'utilisateur). Sans aucun des trois, demande un export `.xlsx`.
 - **Houjja** : c'est un connecteur, pas un logiciel. S'il n'est pas connecté, les calculs fonctionnent, mais tu ne peux citer aucun texte : dis-le à l'utilisateur et propose-lui de connecter Houjja dans les paramètres des connecteurs de Claude.
 
 ## 5. Relancer

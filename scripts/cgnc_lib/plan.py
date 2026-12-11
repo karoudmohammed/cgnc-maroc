@@ -24,10 +24,24 @@ def plan() -> dict[str, str]:
     return _PLAN
 
 
+_TETE = re.compile(r"\s*(\d+)")
+_CHIFFRES: dict = {}
+
+
 def chiffres(numero) -> str:
-    """Partie numérique de tête d'un numéro de compte ('3421CLI01' -> '3421')."""
-    m = re.match(r"\s*(\d+)", str(numero if numero is not None else ""))
-    return m.group(1) if m else ""
+    """Partie numérique de tête d'un numéro de compte ('3421CLI01' -> '3421'). Résultat mémorisé : la fonction est
+    appelée des millions de fois sur un grand livre volumineux."""
+    try:
+        return _CHIFFRES[numero]
+    except (KeyError, TypeError):
+        pass
+    m = _TETE.match(str(numero if numero is not None else ""))
+    r = m.group(1) if m else ""
+    try:
+        _CHIFFRES[numero] = r
+    except TypeError:
+        pass
+    return r
 
 
 def rattacher(numero) -> tuple[str, str, str]:

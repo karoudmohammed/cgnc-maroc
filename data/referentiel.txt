@@ -1,0 +1,8 @@
+# Éditions des textes sur lesquels reposent les règles du plugin. À mettre à jour quand les règles sont relues.
+# Le plugin avertit quand l'exercice audité est postérieur à l'édition du CGI : les règles fiscales sont alors à
+# revoir à la lumière de la loi de finances de l'année.
+cgi_edition = 2026
+cgi_source = Code général des impôts, édition 2026 (Houjja, document 6)
+cgnc_source = Code général de normalisation comptable (Houjja, document 362)
+societes_source = Loi 17-95 (SA) et loi 5-96 (SARL), lues dans Houjja
+feries_jusqu_a = 2026

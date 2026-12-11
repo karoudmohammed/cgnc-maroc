@@ -22,7 +22,7 @@ Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"` (Python 3.10 ou plus e
    - colonnes : `--colonnes compte=A,libelle=B,od=C,oc=D,md=E,mc=F,sd=I,sc=J` (balance), `--colonnes-gl compte=A,date=B,piece=C,journal=D,libelle=E,contrepartie=I,debit=J,credit=K` (grand livre) ; `montant=` et `sens=` remplacent `debit=`/`credit=` si le fichier a une seule colonne de montant ;
    - feuille : `--feuille`, `--feuille-gl` ; ligne d'en-tête : `--entete`, `--entete-gl` ;
    - journaux d'à-nouveaux : le rôle des journaux est déduit de leur contenu, pas de leur code. S'il est mal déduit, impose-le avec `--journal-an CODE1,CODE2`.
-   - Fichier `.xls` ou PDF : demande un export `.xlsx` ou `.csv`.
+   - Fichier PDF : demande un export `.xlsx` ou `.csv`. Un `.xls` est lu directement si Excel, LibreOffice ou `xlrd` est présent ; sinon le programme dit quoi installer.
 3. **Calculer** :
    `python cgnc.py etats --balance "BAL_N.xlsx" --gl "GL_N.xlsx" --balance-n1 "BAL_N-1.xlsx" --societe "NOM" --exercice 2023 --sortie "NOM_2023_etats.xlsx"`
    - Balance seule, grand livre seul, ou les deux. Avec les deux, la balance donne les soldes et le grand livre les flux du tableau de financement.

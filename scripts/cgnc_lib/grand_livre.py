@@ -26,22 +26,16 @@ from statistics import median
 
 from .lecture import TOL, GrandLivre, norm
 
-SEUIL_ARRONDI = 10.0   # DH : en dessous, une régularisation est un écart d'arrondi
+from . import reglages as R
 from .plan import _DATA, chiffres
 
 GRAVITES = {"anomalie": 3, "attention": 2, "information": 1}
-NOMS_GROUPES = {"A": "Intégrité des écritures", "B": "Écritures inhabituelles", "C": "Statistiques sur les montants",
+NOMS_GROUPES = {"F": "Comparaison avec N-1", "A": "Intégrité des écritures", "B": "Écritures inhabituelles", "C": "Statistiques sur les montants",
                 "D": "Séparation des exercices", "E": "Tiers"}
 MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
 # Jours fériés civils fixes au Maroc (les fêtes religieuses, qui suivent le calendrier lunaire, ne sont pas incluses).
-FERIES = {(1, 1): "Nouvel an", (1, 11): "Manifeste de l'indépendance", (5, 1): "Fête du travail",
-          (7, 30): "Fête du trône", (8, 14): "Oued Eddahab", (8, 20): "Révolution du roi et du peuple",
-          (8, 21): "Fête de la jeunesse", (11, 6): "Marche verte", (11, 18): "Fête de l'indépendance"}
-FERIES_DEPUIS = {(1, 14): (2024, "Nouvel an amazigh")}
 GENERIQUES = re.compile(r"^(divers|div|diverses?|regul\w*|ajust\w*|correction|corr|od|o d|ecart\w*|annul\w*|extourne|"
                         r"a affecter|attente|en attente|xxx+|x|\.+|-+|\?+|test|provisoire|reprise)$")
-SEUIL_ESPECES = 5000.0      # CGI art. 11-II : par jour et par fournisseur
-SEUIL_ENCAISSEMENT = 20000.0  # CGI art. 193
 
 
 # ------------------------------------------------------------------ référentiels
@@ -59,8 +53,41 @@ def _correspond(n: str, inc: list[str], exc: list[str]) -> bool:
     return any(n.startswith(p) for p in inc) and not any(n.startswith(p) for p in exc)
 
 
-def charger_comportements() -> list[dict]:
-    regles = []
+def _lire_secteurs() -> tuple[dict, list]:
+    """({secteur: [lignes à six champs]}, [(secteur, préfixes, part minimale)])."""
+    regles, detections = defaultdict(list), []
+    with open(os.path.join(_DATA, "secteurs.txt"), encoding="utf-8") as f:
+        for i, ligne in enumerate(f, 1):
+            ligne = ligne.strip()
+            if not ligne or ligne.startswith("#"):
+                continue
+            if ligne.startswith("@detection"):
+                sec, prefs, part = (x.strip() for x in ligne[len("@detection"):].split("|"))
+                detections.append((sec, tuple(x.strip() for x in prefs.split(",")), float(part)))
+                continue
+            p = [x.strip() for x in ligne.split("|")]
+            if len(p) != 7 or p[2] not in ("D", "C"):
+                raise ValueError(f"secteurs.txt, ligne {i} : secteur puis 6 champs attendus, sens D ou C")
+            regles[p[0]].append(p[1:])
+    return regles, detections
+
+
+def secteurs_connus() -> list[str]:
+    return sorted(_lire_secteurs()[0])
+
+
+def deviner_secteur(gl: GrandLivre) -> str:
+    """Secteur déduit du grand livre d'après les règles « @detection » de data/secteurs.txt, sinon « general »."""
+    an = gl.a_nouveaux()
+    charges = sum(l.debit for l in gl.lignes if l.journal not in an and chiffres(l.compte)[:1] == "6") or 1
+    for sec, prefs, part in _lire_secteurs()[1]:
+        if sum(l.debit for l in gl.lignes if l.journal not in an and chiffres(l.compte).startswith(prefs)) >= part * charges:
+            return sec
+    return "general"
+
+
+def charger_comportements(secteur: str = "general") -> list[dict]:
+    lignes = []
     with open(os.path.join(_DATA, "comportement_comptes.txt"), encoding="utf-8") as f:
         for i, ligne in enumerate(f, 1):
             ligne = ligne.strip()
@@ -69,11 +96,15 @@ def charger_comportements() -> list[dict]:
             p = [x.strip() for x in ligne.split("|")]
             if len(p) != 6 or p[1] not in ("D", "C"):
                 raise ValueError(f"comportement_comptes.txt, ligne {i} : 6 champs attendus, sens D ou C")
-            inc, exc = _prefixes(p[2])
-            for pref in (x.strip() for x in p[0].split(",")):
-                regles.append({"prefixe": pref, "sens": p[1], "attendues": inc, "exclues": exc,
-                               "fonctionnement": p[3], "si_autre": p[4], "source": p[5]})
-    return regles
+            lignes.append(p)
+    propres = _lire_secteurs()[0].get(secteur, []) if secteur and secteur != "general" else []
+    regles = {}
+    for p in lignes + propres:          # la règle du secteur remplace la règle générale de même préfixe et de même sens
+        inc, exc = _prefixes(p[2])
+        for pref in (x.strip() for x in p[0].split(",")):
+            regles[(pref, p[1])] = {"prefixe": pref, "sens": p[1], "attendues": inc, "exclues": exc,
+                                    "fonctionnement": p[3], "si_autre": p[4], "source": p[5]}
+    return list(regles.values())
 
 
 def charger_paires() -> list[dict]:
@@ -152,7 +183,14 @@ class Ecriture:
         return f"{self.journal or '?'} {self.piece or '(sans n°)'} du {self.date or '?'}"
 
 
-def _ecritures(gl: GrandLivre) -> tuple[list[Ecriture], str]:
+def _ecritures(gl: GrandLivre):
+    """Écritures du grand livre et mode de regroupement, calculés une seule fois par grand livre."""
+    if "_ecritures" not in gl.__dict__:
+        gl.__dict__["_ecritures"] = _regrouper(gl)
+    return gl.__dict__["_ecritures"]
+
+
+def _regrouper(gl: GrandLivre) -> tuple[list[Ecriture], str]:
     """Regroupe les lignes en écritures. Retourne (écritures, mode de regroupement)."""
     an = gl.a_nouveaux()
     avec_piece = sum(1 for l in gl.lignes if l.piece) / max(len(gl.lignes), 1) >= 0.8
@@ -264,7 +302,7 @@ def partiel(gl: GrandLivre) -> str:
     classes = {chiffres(l.compte)[:1] for l in gl.lignes}
     # extrait : classes de gestion ou de trésorerie absentes, ou écart débit - crédit de plus de 1 % (une écriture
     # déséquilibrée isolée n'en fait pas un extrait : le test A1 la relève)
-    if abs(d - c) > 0.01 * max(d, c, 1) or not ({"6", "7"} & classes) or "5" not in classes:
+    if abs(d - c) > R.s("partiel_ecart") * max(d, c, 1) or not ({"6", "7"} & classes) or "5" not in classes:
         return (f"Le grand livre fourni est un extrait (classes présentes : {', '.join(sorted(classes))} ; écart débit - crédit "
                 f"{fr(d - c)}) : les écritures n'y figurent pas en entier, les tests qui lisent une écriture complète "
                 "(équilibre, contreparties, paires de comptes, journaux, cycles) ne sont pas réalisés.")
@@ -279,6 +317,13 @@ def _tiers(numero: str) -> bool:
 
 # ------------------------------------------------------------------ profil
 def profil(gl: GrandLivre, exercice: str = "") -> dict:
+    memo = gl.__dict__.setdefault("_profils", {})
+    if exercice not in memo:
+        memo[exercice] = _profil(gl, exercice)
+    return memo[exercice]
+
+
+def _profil(gl: GrandLivre, exercice: str = "") -> dict:
     an = gl.a_nouveaux()
     lignes = [l for l in gl.lignes if l.journal not in an]
     ecr, mode = _ecritures(gl)
@@ -343,7 +388,7 @@ def profil(gl: GrandLivre, exercice: str = "") -> dict:
                "part_lignes": sum(1 for l in lignes if l.journal in od_roles) / max(len(lignes), 1)}
     if annee:
         fin = periode(gl, exercice)[1]
-        der = [l for l in lignes if l.date and fin - dt.timedelta(days=4) <= l.date <= fin]
+        der = [l for l in lignes if l.date and fin - dt.timedelta(days=int(R.s("cloture_jours")) - 1) <= l.date <= fin]
         apres = [l for l in lignes if l.date and l.date > fin]
         P["fin_exercice"] = {"lignes_5_derniers_jours": len(der), "part_montant_5_derniers_jours": sum(l.debit for l in der) / tot_d,
                              "lignes_apres_cloture": len(apres)}
@@ -395,8 +440,16 @@ def benford(montants: list[float]) -> dict:
 
 
 # ------------------------------------------------------------------ anomalies
-def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
-    """Retourne {'tests': [...], 'ecritures': [...], 'mode': str}."""
+def anomalies(gl: GrandLivre, bal=None, exercice: str = "", secteur: str = "", revues: dict | None = None,
+              gl_n1: GrandLivre | None = None) -> dict:
+    """Retourne {'tests': [...], 'ecritures': [...], 'mode': str, 'secteur': str, ...}.
+
+    secteur : profil de data/secteurs.txt (vide = déduit du grand livre) ; revues : décisions du réviseur reprises
+    d'un audit précédent {(journal, pièce, date, montant): décision} ; gl_n1 : grand livre de l'exercice précédent."""
+    secteur_devine = not secteur
+    secteur = secteur or deviner_secteur(gl)
+    if secteur != "general" and secteur not in secteurs_connus():
+        raise SystemExit(f"Secteur inconnu : « {secteur} ». Secteurs décrits dans data/secteurs.txt : general, {', '.join(secteurs_connus())}.")
     an = gl.a_nouveaux()
     lignes = [l for l in gl.lignes if l.journal not in an]
     ecr, mode = _ecritures(gl)
@@ -448,8 +501,11 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                 if len(nums) < 10:
                     continue
                 a, b = min(nums), max(nums)
+                nb_manque = (b - a + 1) - len(nums)
+                if not 0 < nb_manque <= 0.2 * (b - a + 1):
+                    continue   # séquence complète, ou numéros trop épars pour parler de rupture
                 manque = [x for x in range(a, b + 1) if x not in nums]
-                if manque and len(manque) <= 0.2 * (b - a + 1):
+                if manque:
                     plages, debut = [], manque[0]
                     for x, y in zip(manque, manque[1:] + [None]):
                         if y != x + 1:
@@ -459,7 +515,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                     trous.append((None, f"journal {j} : {len(manque)} numéro(s) manquant(s) ({', '.join(plages[:6])}"
                                         f"{' …' if len(plages) > 6 else ''})", 0))
             multi = [(p, ds) for p, ds in dates.items() if len({d for d in ds if d}) > 1]
-            if len(multi) >= 20 or (len(multi) > 0.2 * max(len(dates), 1) and len(multi) >= 5):
+            if len(multi) >= R.s("numerotation_minimum") or (len(multi) > 0.2 * max(len(dates), 1) and len(multi) >= 5):
                 periodiques.append(j)   # numérotation recommencée chaque mois ou chaque jour : usage du logiciel
             else:
                 for p, ds in multi:
@@ -485,7 +541,8 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
     per = periode(gl, exercice)
     if annee:
         debut_ex, fin = per
-        j5 = fin - dt.timedelta(days=4)
+        nj = int(R.s("cloture_jours"))
+        j5 = fin - dt.timedelta(days=nj - 1)
         libelle_ex = str(annee) if (debut_ex.month, fin.month) == (1, 12) else f"du {debut_ex:%d/%m/%Y} au {fin:%d/%m/%Y}"
         hors = [(e, f"daté du {e.date}", e.montant) for e in ecr if e.date and not debut_ex <= e.date <= fin]
         if hors:
@@ -494,25 +551,30 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                  "Rattachement à l'exercice (principe de spécialisation des exercices, CGNC)",
                  "Charge ou produit d'un autre exercice : rectification possible de cet exercice", "",
                  "Vérifier la date de la pièce et l'exercice de rattachement", hors)
-    dim, fer = [], []
+    dim, fer, rel = [], [], []
+    civiles, religieuses = R.jours_feries()
     # un journal mouvementé tous les jours de la semaine (commerce ouvert le dimanche, relevés bancaires) : rien à en tirer
     nb_j, nb_dim = Counter(e.journal for e in ecr if e.date), Counter(e.journal for e in ecr if e.date and e.date.weekday() == 6)
-    continus = {j for j, n in nb_j.items() if nb_dim[j] >= 10 and nb_dim[j] >= 0.03 * n}
+    continus = {j for j, n in nb_j.items() if nb_dim[j] >= R.s("dimanche_minimum") and nb_dim[j] >= R.s("dimanche_part") * n}
     for e in ecr:
         if not e.date or e.role in ("dotations",) or e.journal in continus:
             continue
         k = (e.date.month, e.date.day)
-        nom = FERIES.get(k) or (FERIES_DEPUIS[k][1] if k in FERIES_DEPUIS and e.date.year >= FERIES_DEPUIS[k][0] else None)
+        nom = civiles[k][0] if k in civiles and e.date.year >= civiles[k][1] else None
         if e.date.weekday() == 6:
             dim.append((e, "dimanche", e.montant))
+        elif e.date in religieuses:
+            rel.append((e, f"{religieuses[e.date]} (date à un jour près)", e.montant))
         elif nom and not (k == (12, 31) or k == (1, 1) and e.role == "a_nouveau"):
             fer.append((e, f"jour férié ({nom})", e.montant))
-    if dim or fer:
+    if dim or fer or rel:
         test("A5", "A", "information", "Écritures datées un dimanche ou un jour férié",
-             f"{len(dim)} écriture(s) un dimanche, {len(fer)} un jour férié civil (fêtes religieuses non vérifiées)"
+             f"{len(dim)} écriture(s) un dimanche, {len(fer)} un jour férié civil, {len(rel)} un jour de fête religieuse "
+             "(dates lunaires de data/jours_feries.txt, exactes à un jour près"
+             + ("" if not annee or annee <= int(R.referentiel().get("feries_jusqu_a", "0")) else f" ; non renseignées pour {annee}") + ")"
              + (f". Journaux mouvementés tous les jours, non examinés : {', '.join(sorted(continus))}" if continus else ""),
              "Une opération datée un jour non ouvré peut révéler une date reconstituée ou une saisie a posteriori", "", "",
-             "Comparer à la date de la pièce justificative", dim + fer)
+             "Comparer à la date de la pièce justificative", dim + fer + rel)
 
     # libellés
     gen = [(e, f"« {e.libelle or '(vide)'} »", e.montant) for e in ecr
@@ -526,7 +588,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
              "Obtenir la pièce et le motif de l'écriture", gen)
 
     # =============================================================== B écritures inhabituelles
-    comp = charger_comportements()
+    comp = charger_comportements(secteur)
     paires = charger_paires()
 
     def regle_pour(n, sens):
@@ -538,7 +600,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
 
     b1, b2 = defaultdict(list), defaultdict(list)
     for e in ([] if motif_partiel else ecr):
-        if len(e.lignes) > 60:   # écritures de centralisation : trop larges pour juger une paire
+        if len(e.lignes) > R.s("centralisation_lignes"):   # écritures de centralisation : trop larges pour juger une paire
             continue
         deb = {chiffres(l.compte) for l in e.debits}
         cre = {chiffres(l.compte) for l in e.credits}
@@ -618,7 +680,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
         if len(grands) >= 5 and len(r) / len(grands) >= 0.25:
             ronds_cpt.append((None, f"{c} : {len(r)} montants ronds sur {len(grands)}", sum(max(l.debit, l.credit) for l in r)))
     ronds_od = [(e, f"{fr(e.montant)}", e.montant) for e in ecr
-                if e.role == "operations_diverses" and e.montant >= 10000 and abs(e.montant - round(e.montant, -3)) < 0.005
+                if e.role == "operations_diverses" and e.montant >= R.s("od_rond_minimum") and abs(e.montant - round(e.montant, -3)) < 0.005
                 and any(chiffres(l.compte)[:1] in ("6", "7") for l in e.lignes)]
     if ronds_cpt or ronds_od:
         test("B4", "B", "attention", "Montants ronds sur des comptes de résultat",
@@ -652,10 +714,10 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
     dbl, deja = [], set()
     for (c, d, cr, lib), items in fen.items():
         items = sorted((x for x in items if x.date), key=lambda x: x.date)
-        if len(items) > 3:
+        if len(items) > R.s("doublon_repetitions"):
             continue   # opération répétée à l'identique toute l'année (abonnement, loyer, vente au détail) : pas un doublon
         for e1, e2 in zip(items, items[1:]):
-            if e1.cle != e2.cle and (e2.date - e1.date).days <= 7 and e2.cle not in deja:
+            if e1.cle != e2.cle and (e2.date - e1.date).days <= R.s("doublon_jours") and e2.cle not in deja:
                 deja.add(e2.cle)
                 dbl.append((e2, f"{c} {fr(max(d, cr))} « {lib[:30]} » déjà en {e1.ref}", max(d, cr)))
     refs = defaultdict(set)
@@ -677,7 +739,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
 
     # B6 extournes autour de la clôture
     if annee:
-        debut_fin = fin - dt.timedelta(days=16)
+        debut_fin = fin - dt.timedelta(days=int(R.s("extourne_jours_avant")))
         idx = defaultdict(list)
         for e in ecr:
             for l in e.lignes:
@@ -695,7 +757,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                         continue
                     # annulation courante dans le même journal de saisie (retour client, avoir), avant la clôture
                     routine = o.journal == e.journal and e.role in ("ventes", "achats", "banque", "caisse") and max(o.date, e.date) <= fin
-                    if abs((o.date - e.date).days) <= 31 and not routine:
+                    if abs((o.date - e.date).days) <= R.s("extourne_ecart_jours") and not routine:
                         ext.append((e, f"{l.compte} {fr(max(l.debit, l.credit))} annulé par {o.ref}", max(l.debit, l.credit)))
                         break
             if re.search(r"extourne|annul|contre ?pass", norm(e.libelle)) and not any(x[0] is e for x in ext):
@@ -710,12 +772,14 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
     # hors virements internes (caisse vers banque ou autre caisse) : les seuils visent les tiers
     caisse = [(e, l) for e in ecr for l in e.lignes if chiffres(l.compte).startswith("516")
               and not all(chiffres(x.compte)[:1] == "5" for x in e.lignes)]
-    sous5 = [(e, f"décaissement de {fr(l.credit)}", l.credit) for e, l in caisse if 0.9 * SEUIL_ESPECES <= l.credit <= SEUIL_ESPECES]
+    SEUIL_ESPECES, SEUIL_ENCAISSEMENT, part = R.s("especes_fournisseur"), R.s("especes_encaissement"), R.s("sous_seuil_part")
+    sous5 = [(e, f"décaissement de {fr(l.credit)}", l.credit) for e, l in caisse if part * SEUIL_ESPECES <= l.credit <= SEUIL_ESPECES]
     sous20 = [(e, f"encaissement de {fr(l.debit)}", l.debit) for e, l in caisse
-              if 0.9 * SEUIL_ENCAISSEMENT <= l.debit < SEUIL_ENCAISSEMENT]
-    if len(sous5) >= 3 or sous20:
+              if part * SEUIL_ENCAISSEMENT <= l.debit < SEUIL_ENCAISSEMENT]
+    if len(sous5) >= R.s("sous_seuil_minimum") or sous20:
         test("B7", "B", "attention", "Montants en espèces juste sous un seuil légal",
-             f"{len(sous5)} décaissement(s) entre 4 500 et 5 000 DH, {len(sous20)} encaissement(s) entre 18 000 et 20 000 DH",
+             f"{len(sous5)} décaissement(s) entre {fr(part * SEUIL_ESPECES)} et {fr(SEUIL_ESPECES)} DH, {len(sous20)} encaissement(s) "
+             f"entre {fr(part * SEUIL_ENCAISSEMENT)} et {fr(SEUIL_ENCAISSEMENT)} DH",
              "Une concentration juste sous un seuil suggère un fractionnement",
              "Seuils : 5 000 DH par jour et par fournisseur pour la déduction des charges payées en espèces (CGI art. 11-II) ; "
              "encaissements en espèces (CGI art. 193)", "", "Regrouper par fournisseur et par jour ; obtenir les pièces", sous5 + sous20)
@@ -726,13 +790,13 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
 
     # =============================================================== C statistiques
     bf = benford([max(l.debit, l.credit) for l in lignes if max(l.debit, l.credit) >= 10])
-    if bf["n"] >= 300 and bf["verdict1"] == "non-conformité":
+    if bf["n"] >= R.s("benford_minimum") and bf["verdict1"] == "non-conformité":
         pics = ", ".join(f"{d} ({p * 100:.1f} % au lieu de {a * 100:.1f} %)" for d, _, p, a, _ in bf["pics2"][:5])
         test("C1", "C", "attention", "Distribution des montants éloignée de la loi de Benford",
              f"{bf['conclusion']}. Montants commençant par {pics or '—'} surreprésentés",
              "Signal statistique, pas une preuve : montants fabriqués, seuils d'autorisation, ou activité à prix fixes", "", "",
              "Examiner les montants qui commencent par les chiffres surreprésentés (feuille Benford)", montant=None)
-    elif bf["n"] >= 300:
+    elif bf["n"] >= R.s("benford_minimum"):
         pics = ", ".join(f"{d} ({p * 100:.1f} % au lieu de {a * 100:.1f} %)" for d, _, p, a, _ in bf.get("pics2", [])[:5])
         test("C1", "C", "information", "Loi de Benford", bf["conclusion"] + (f". Deux premiers chiffres surreprésentés : {pics}"
              if pics else ""), "Le test sur les deux premiers chiffres demande beaucoup de montants : signal faible", "", "",
@@ -747,11 +811,11 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                 par[l.compte].append((e, max(l.debit, l.credit)))
     ext = []
     for c, xs in par.items():
-        if len(xs) < 12:
+        if len(xs) < R.s("extreme_lignes_minimum"):
             continue
         xs = [(e, v) for e, v in xs if v > 0]
         logs = [math.log(v) for _, v in xs]
-        if len(logs) < 12:
+        if len(logs) < R.s("extreme_lignes_minimum"):
             continue
         med = median(logs)
         mad = median(abs(x - med) for x in logs)
@@ -759,7 +823,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
             continue
         for e, v in xs:
             zr = 0.6745 * (math.log(v) - med) / mad
-            if zr > 3.5 and v > 5 * math.exp(med):
+            if zr > R.s("extreme_z") and v > R.s("extreme_ratio") * math.exp(med):
                 ext.append((e, f"{c} : {fr(v)} pour un montant habituel de {fr(math.exp(med))}", v))
     if ext:
         test("C2", "C", "attention", "Montants extrêmes par compte",
@@ -776,7 +840,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
             continue
         med = median(actifs)
         for mois, v in vals:
-            if med > 0 and (v > 2.5 * med or (v < 0.3 * med)):
+            if med > 0 and (v > R.s("mois_haut") * med or (v < R.s("mois_bas") * med)):
                 rupt.append((None, f"{lib}, {mois} : {fr(v)} pour une médiane mensuelle de {fr(med)}", v))
     if rupt:
         test("C3", "C", "information", "Mois hors tendance",
@@ -796,7 +860,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                    and chiffres(l.compte).startswith(prefs) and not chiffres(l.compte).startswith(hors)]
             der.sort(key=lambda x: -getattr(x[1], cote))
             m = sum(getattr(l, cote) for _, l in der)
-            if tot > 0 and m > 3 * tot * 5 / 365:
+            if tot > 0 and m > R.s("cloture_facteur") * tot * nj / 365:
                 test("D1", "D", "attention", f"{lib} concentrées sur les derniers jours de l'exercice",
                      f"{fr(m)} enregistrés du {j5:%d/%m} au {fin:%d/%m/%Y}, soit {m / tot * 100:.1f} % de l'exercice pour 1,4 % des jours",
                      "Risque de rattachement à l'exercice (CGNC, principe de spécialisation des exercices) : livraison ou service rendu après la clôture ?",
@@ -804,7 +868,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                      "Rapprocher les factures des bons de livraison et des pièces du mois suivant la clôture",
                      [(e, f"{l.compte} {fr(getattr(l, cote))}", getattr(l, cote)) for e, l in der if getattr(l, cote) > TOL])
         od_fin = [(e, e.libelle, e.montant) for e in ecr if e.role == "operations_diverses" and e.date
-                  and fin - dt.timedelta(days=2) <= e.date <= fin and any(chiffres(l.compte)[:1] in ("6", "7") for l in e.lignes)
+                  and fin - dt.timedelta(days=int(R.s("od_cloture_jours")) - 1) <= e.date <= fin and any(chiffres(l.compte)[:1] in ("6", "7") for l in e.lignes)
                   and not any(chiffres(l.compte).startswith(("28", "29", "39", "15", "45", "49", "59", "3491", "4491", "3427", "4417", "6114", "6124", "713"))
                               for l in e.lignes)]
         if od_fin:
@@ -840,16 +904,128 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
         score = max(GRAVITES[g] for _, g, _, _ in liste) + nat + (len(refs_) - 1)
         # écart d'arrondi : une régularisation de moins de 10 DH reste listée, en fin de classement, sauf si elle
         # déséquilibre l'écriture
-        if e.montant < SEUIL_ARRONDI and "A1" not in refs_:
+        if e.montant < R.s("arrondi") and "A1" not in refs_:
             score = min(score, 1)
         ecritures.append({"score": score, "journal": e.journal, "piece": e.piece, "date": e.date, "libelle": e.libelle,
                           "debits": ", ".join(sorted({l.compte for l in e.debits})),
                           "credits": ", ".join(sorted({l.compte for l in e.credits})), "montant": e.montant,
                           "tests": ", ".join(refs_), "detail": " ; ".join(dict.fromkeys(f"{t} ({d})" for _, _, t, d in liste)),
                           "nature": nat})
-    ecritures.sort(key=lambda x: (-x["score"], -x["montant"]))
+    # décisions du réviseur reprises d'un audit précédent : l'écriture reste listée, après les autres
+    nb_revues = 0
+    for x in ecritures:
+        x["revue"] = (revues or {}).get(cle_revue(x["journal"], x["piece"], x["date"], x["montant"]), "")
+        nb_revues += bool(x["revue"])
+    ecritures.sort(key=lambda x: (bool(x["revue"]), -x["score"], -x["montant"]))
     tests.sort(key=lambda t: (-GRAVITES[t["gravite"]], t["ref"]))
-    return {"tests": tests, "ecritures": ecritures, "mode": mode, "annee": annee}
+    if gl_n1 is not None and not motif_partiel:
+        _comparer_n1(gl, gl_n1, test)
+        tests.sort(key=lambda t: (-GRAVITES[t["gravite"]], t["ref"]))
+    return {"tests": tests, "ecritures": ecritures, "mode": mode, "annee": annee, "secteur": secteur,
+            "secteur_devine": secteur_devine, "revues": nb_revues, "periode": per}
+
+
+def cle_revue(journal, piece, date, montant) -> tuple:
+    return (str(journal or "").strip(), str(piece or "").strip(), str(date or "")[:10], round(float(montant or 0), 2))
+
+
+def lire_revues(chemin: str) -> dict:
+    """Décisions du réviseur saisies dans la feuille « Écritures à examiner » d'un classeur d'audit précédent
+    (colonne « Décision du réviseur »). Rend {clé d'écriture: décision}."""
+    import openpyxl
+    wb = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
+    if "Écritures à examiner" not in wb.sheetnames:
+        raise SystemExit(f"{chemin} : feuille « Écritures à examiner » introuvable. Indiquez un classeur d'audit produit par le plugin.")
+    out, cols = {}, None
+    for ligne in wb["Écritures à examiner"].iter_rows(values_only=True):
+        if cols is None:
+            noms = [str(c or "").strip() for c in ligne]
+            if "Journal" in noms and "Décision du réviseur" in noms:
+                cols = {n: noms.index(n) for n in ("Journal", "Pièce", "Date", "Montant", "Décision du réviseur")}
+            continue
+        dec = ligne[cols["Décision du réviseur"]] if cols["Décision du réviseur"] < len(ligne) else None
+        if dec not in (None, ""):
+            out[cle_revue(ligne[cols["Journal"]], ligne[cols["Pièce"]], ligne[cols["Date"]], ligne[cols["Montant"]])] = str(dec).strip()
+    if cols is None:
+        raise SystemExit(f"{chemin} : colonne « Décision du réviseur » introuvable (classeur produit par une version antérieure à 0.5.0).")
+    return out
+
+
+def _comparer_n1(gl: GrandLivre, g1: GrandLivre, test) -> None:
+    """Groupe F : ce qui change par rapport au grand livre de l'exercice précédent."""
+    def mouvements(g):
+        an = g.a_nouveaux()
+        m = defaultdict(float)
+        for l in g.lignes:
+            if l.journal not in an:
+                m[l.compte] += l.debit - l.credit
+        return m, an
+    m0, an0 = mouvements(gl)
+    m1, an1 = mouvements(g1)
+    seuil = R.s("n1_variation")
+    # F1 comptes de gestion dont le mouvement net varie fortement
+    var = []
+    for c in sorted(set(m0) | set(m1)):
+        n = chiffres(c)
+        if n[:1] not in ("6", "7") or n.startswith(("6114", "6124", "713")):
+            continue
+        a, b = m0.get(c, 0.0), m1.get(c, 0.0)
+        if abs(b) > TOL and abs(a) > TOL and abs(a - b) > seuil * abs(b):
+            var.append((None, f"{c} {gl.libelles.get(c, '')[:30]} : {fr(abs(a))} contre {fr(abs(b))} ({(abs(a) - abs(b)) / abs(b) * 100:+.0f} %)", abs(a - b)))
+    var.sort(key=lambda x: -x[2])
+    if var:
+        test("F1", "F", "information", "Comptes de gestion en forte variation par rapport à N-1",
+             f"{len(var)} compte(s) de charges ou de produits dont le mouvement varie de plus de {seuil * 100:.0f} %",
+             "Une variation forte s'explique (activité, prix, reclassement) ou révèle une erreur d'imputation ou de rattachement ; "
+             "permanence des méthodes (CGNC, principes comptables)",
+             "", "", "Obtenir l'explication de chaque variation", var, montant=None)
+    # F2, F3 comptes de gestion nouveaux ou disparus
+    nouv = [(None, f"{c} {gl.libelles.get(c, '')[:30]} : {fr(abs(m0[c]))}", abs(m0[c])) for c in sorted(m0)
+            if chiffres(c)[:1] in ("6", "7") and abs(m0[c]) > TOL and abs(m1.get(c, 0.0)) <= TOL]
+    disp = [(None, f"{c} {g1.libelles.get(c, '')[:30]} : {fr(abs(m1[c]))} en N-1", abs(m1[c])) for c in sorted(m1)
+            if chiffres(c)[:1] in ("6", "7") and abs(m1[c]) > TOL and abs(m0.get(c, 0.0)) <= TOL]
+    if nouv:
+        test("F2", "F", "information", "Comptes de gestion nouveaux", f"{len(nouv)} compte(s) mouvementé(s) cette année et pas en N-1",
+             "Nouvelle nature d'opération, ou changement d'imputation", "", "", "Vérifier la nature des opérations et l'imputation",
+             sorted(nouv, key=lambda x: -x[2]), montant=None)
+    if disp:
+        test("F3", "F", "information", "Comptes de gestion disparus", f"{len(disp)} compte(s) mouvementé(s) en N-1 et plus cette année",
+             "Charge ou produit récurrent qui n'apparaît plus : oubli, reclassement ou fin de contrat", "", "",
+             "Vérifier que les charges récurrentes (loyer, assurance, abonnements, redevances) sont toutes enregistrées",
+             sorted(disp, key=lambda x: -x[2]), montant=None)
+    # F4 tiers nouveaux qui pèsent lourd
+    part = R.s("n1_tiers_part")
+    for pref, cote, lib in (("441", "credit", "fournisseur"), ("342", "debit", "client")):
+        def volume(g, an):
+            v = defaultdict(float)
+            for l in g.lignes:
+                if l.journal not in an and chiffres(l.compte).startswith(pref) and _tiers(l.compte):
+                    v[l.compte] += getattr(l, cote)
+            return v
+        v0, v1 = volume(gl, an0), volume(g1, an1)
+        tot = sum(v0.values())
+        noms1 = {norm(g1.libelles.get(c, "")) for c in v1 if g1.libelles.get(c)}
+        gros = [(None, f"{c} {gl.libelles.get(c, '')[:30]} : {fr(v)} ({v / tot * 100:.0f} % des {lib}s)", v) for c, v in v0.items()
+                if tot > 0 and v > part * tot and c not in v1 and norm(gl.libelles.get(c, "")) not in noms1]
+        if gros:
+            test("F4", "F", "attention", f"Nouveau {lib} important",
+                 f"{len(gros)} {lib}(s) absent(s) du grand livre N-1 et pesant plus de {part * 100:.0f} % du total de l'année",
+                 "Un tiers nouveau et important appelle une prise de connaissance : réalité, contrat, conditions",
+                 "Factures régulières à obtenir (CGI art. 146)" if pref == "441" else "",
+                 "S'il s'agit d'un associé, d'un dirigeant ou d'une société liée : convention à autoriser ou à présenter à "
+                 "l'assemblée (voir la règle « Opérations avec les associés » des risques juridiques)",
+                 "Obtenir le contrat et identifier le tiers et ses dirigeants", sorted(gros, key=lambda x: -x[2]), montant=None)
+    # F5 poids des opérations diverses
+    def part_od(g, an):
+        od = {j for j, p in g.journaux.items() if p["role"] == "operations_diverses"}
+        tot = sum(l.debit for l in g.lignes if l.journal not in an) or 1
+        return sum(l.debit for l in g.lignes if l.journal in od) / tot
+    p0, p1 = part_od(gl, an0), part_od(g1, an1)
+    if p0 > 1.5 * p1 and p0 - p1 > 0.05:
+        test("F5", "F", "attention", "Poids des opérations diverses en hausse",
+             f"Les opérations diverses pèsent {p0 * 100:.1f} % des mouvements contre {p1 * 100:.1f} % en N-1",
+             "Davantage d'écritures manuelles : davantage de risques d'erreur ou d'ajustement", "", "",
+             "Passer en revue les opérations diverses les plus importantes", [], montant=None)
 
 
 def _cycles(gl, lignes, ecr, bal, test):
@@ -1047,7 +1223,7 @@ def _tests_tiers(gl, lignes, ecr, test):
                 esp[(l.compte, e.date)] += min(l.debit, cai)
                 det[(l.compte, e.date)].append(e)
     trop = [(det[k][0], f"{k[0]} {gl.libelles.get(k[0], '')} le {k[1]} : {fr(v)} en {len(det[k])} paiement(s)", v)
-            for k, v in esp.items() if v > SEUIL_ESPECES]
+            for k, v in esp.items() if v > R.s("especes_fournisseur")]
     if trop:
         test("E4", "E", "anomalie", "Fournisseurs payés en espèces au-delà de 5 000 DH par jour",
              f"{len(trop)} cas d'un même fournisseur payé en espèces pour plus de 5 000 DH le même jour (paiements fractionnés compris)",

@@ -182,8 +182,20 @@ Avec un grand livre, le plugin lit **chaque écriture** et cherche ce qui sort d
 | **C. Statistiques** | Loi de Benford · montants extrêmes pour un compte · mois hors tendance |
 | **D. Séparation des exercices** | Ventes ou achats concentrés sur les derniers jours · écritures manuelles du 29 au 31 décembre · avoirs de janvier sur des ventes de l'année précédente |
 | **E. Tiers** | Même société cliente et fournisseur · client créditeur, fournisseur débiteur · fournisseur occasionnel payé en espèces · fournisseur payé plus de 5 000 DH en espèces le même jour |
+| **F. Comparaison avec N-1** | Avec le grand livre de l'année précédente : comptes de gestion en forte variation, nouveaux ou disparus · nouveau fournisseur ou client important · opérations diverses en hausse |
 
 Chaque écriture signalée reçoit un **score** : la gravité du test, plus la sensibilité des comptes touchés, plus un point par test supplémentaire. **Le montant ne sert qu'à départager** : une petite écriture sur un compte sensible passe avant une grosse écriture banale. La feuille *Écritures à examiner* devient la liste des pièces à demander au client.
+
+### Ce qui rend l'audit adaptable et vérifiable
+
+| Besoin | Ce que fait le plugin |
+|---|---|
+| **Le secteur** | Un promoteur immobilier n'enregistre pas comme un négociant. Le plugin déduit le secteur du grand livre (ou vous le lui dites) et applique ses règles propres : `data/secteurs.txt`. |
+| **Vos seuils** | Tous les seuils des tests sont dans `data/seuils.txt`. Pour une mission, donnez un fichier avec les seules valeurs à changer ; elles sont rappelées dans le classeur. |
+| **Vos décisions** | La feuille « Écritures à examiner » a une colonne **Décision du réviseur**. Remplissez-la ; à l'audit suivant, donnez l'ancien classeur : vos décisions sont reprises et les écritures déjà revues passent en fin de liste. |
+| **La preuve** | La feuille **Traçabilité** garde la version du plugin, l'empreinte de chaque fichier lu, les options, les seuils modifiés et l'édition des textes : de quoi refaire le même audit un an plus tard. |
+| **Les textes à jour** | Si l'exercice audité est postérieur à l'édition du CGI des règles, le classeur le dit en tête et demande de vérifier les lois de finances suivantes. |
+| **Les jours fériés** | Fêtes civiles et religieuses dans `data/jours_feries.txt`. Les fêtes religieuses suivent la lune : elles sont exactes à un jour près, à compléter chaque année. |
 
 > ⚠️ Un test statistique **ne prouve rien** : il indique où regarder. Benford n'a de sens qu'avec plusieurs centaines de montants « naturels ».
 
@@ -258,10 +270,22 @@ Ce qui change par rapport à Claude :
 
 ---
 
+## 🔒 Confidentialité : ce que vous devez savoir avant d'y déposer un dossier client
+
+Une balance ou un grand livre contient des données couvertes par le **secret professionnel** : noms de clients, de fournisseurs, de salariés, montants.
+
+- **Les calculs se font sur votre poste** (dans Claude Code) : le programme lit vos fichiers localement et n'envoie rien par lui-même.
+- **Mais Claude lit ce que le programme lui rend** — les constats, les écritures signalées, leurs libellés — pour vous répondre. Ces extraits passent par le service d'Anthropic, comme tout ce que vous écrivez dans la conversation. Avec ChatGPT, le fichier entier est téléversé chez OpenAI.
+- **Avant de déposer un dossier**, vérifiez ce que prévoient votre lettre de mission, la politique de votre cabinet et les conditions de votre abonnement (conservation des données, utilisation pour l'entraînement). Les offres professionnelles et les offres grand public n'ont pas les mêmes règles.
+- **En cas de doute**, anonymisez : remplacez les intitulés des comptes de tiers par des codes avant de déposer le fichier. Les tests fonctionnent sur les numéros de compte.
+- **Ne publiez jamais** un classeur d'audit ou un grand livre client. Le dépôt du plugin ne contient aucune donnée de client, et ses tests utilisent un grand livre inventé.
+
+---
+
 ## Ce que le plugin ne fait pas (encore)
 
 - Seul le **modèle normal** est produit ; pas l'ETIC. Les **plans sectoriels** sont expliqués, pas produits.
-- Les fichiers **.xls** et **PDF** doivent d'abord être enregistrés en **.xlsx** ou **.csv**.
+- Les fichiers **PDF** doivent d'abord être enregistrés en **.xlsx** ou **.csv**. Les anciens fichiers **.xls** sont lus si Excel, LibreOffice ou la bibliothèque `xlrd` est présent sur le poste.
 - Pour la liasse, l'identification de la société, les tableaux hors balance et l'export XML restent à faire dans le classeur.
 - Il ne remplace ni l'inventaire physique, ni les confirmations de tiers, ni l'examen des pièces.
 
@@ -298,8 +322,10 @@ python scripts/verifier.py
 python scripts/cgnc.py inspecter "balance.xlsx"
 python scripts/cgnc.py etats  --balance "balance.xlsx" --gl "grand_livre.xlsx" --balance-n1 "balance_n-1.xlsx" --societe "NOM" --exercice 2023 --sortie "etats.xlsx"
 python scripts/cgnc.py audit  --balance "balance.xlsx" --gl "grand_livre.xlsx" --balance-n1 "balance_n-1.xlsx" --societe "NOM" --exercice 2023 --sortie "audit.xlsx"
+python scripts/cgnc.py audit  --gl "grand_livre.xlsx" --gl-n1 "grand_livre_n-1.xlsx" --secteur immobilier --seuils "seuils_mission.txt" --revues "audit_precedent.xlsx" --sortie "audit.xlsx"
 python scripts/cgnc.py liasse --balance "balance.xlsx" --balance-n1 "balance_n-1.xlsx" --modele "Liasse.xlsm" --sortie "liasse_remplie.xlsm"
 python scripts/cgnc.py compte 3421 61462
+python -m unittest discover -s tests        # tests de non-régression, sur un grand livre inventé
 ```
 
 ### Fichiers de référence
@@ -311,6 +337,10 @@ python scripts/cgnc.py compte 3421 61462
 | `data/fiscalite_cgi.txt` | Lien entre comptes du CGNC, CGI 2026 et droit des affaires : impôt ou domaine du droit, condition de déclenchement, fait comptable, risque, déclarations ou formalités, textes |
 | `data/comportement_comptes.txt` | Pour chaque compte, les contreparties attendues au débit et au crédit, avec la source (CGNC, fiche, ou usage à confirmer) |
 | `data/paires_suspectes.txt` | Paires de comptes suspectes dans une même écriture, avec les angles comptable, fiscal et juridique et la diligence |
+| `data/secteurs.txt` | Règles de fonctionnement propres à un secteur (immobilier), et la façon de le reconnaître |
+| `data/seuils.txt` | Tous les seuils des tests du grand livre, expliqués un par un |
+| `data/jours_feries.txt` | Fêtes civiles et religieuses du Maroc, à compléter chaque année |
+| `data/referentiel.txt` | Éditions des textes sur lesquels reposent les règles |
 
 ### Structure
 
@@ -318,6 +348,7 @@ python scripts/cgnc.py compte 3421 61462
 |---|---|
 | `skills/` | Les trois skills : `etats-de-synthese`, `audit-comptable`, `plan-comptable` |
 | `scripts/cgnc_lib/` | Lecture des fichiers, états, analytique, audit, grand livre (statistiques et anomalies), fiscalité, liasse, mise en forme Excel |
+| `tests/` | Tests de non-régression : un grand livre inventé avec 21 familles d'anomalies plantées, et les formats d'export rencontrés |
 | `PREREQUIS.md` | Ce que Claude vérifie et installe sur le poste |
 | `TRIPLE_CONTROLE.md` | La règle du triple contrôle comptable, juridique, fiscal |
 | `chatgpt/` | Les instructions du GPT personnalisé |

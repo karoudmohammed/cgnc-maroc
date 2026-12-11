@@ -1,0 +1,16 @@
+# Profils de secteur : règles de fonctionnement des comptes propres à un secteur d'activité.
+# Une ligne remplace, pour ce secteur seulement, la règle générale de data/comportement_comptes.txt qui porte le
+# même préfixe et le même sens ; sinon elle s'y ajoute. Ainsi une contrepartie normale chez un promoteur immobilier
+# reste signalée dans une société de négoce.
+# Format : secteur|puis les six champs de comportement_comptes.txt.
+# Le secteur est choisi avec --secteur, ou déduit du grand livre (voir « @detection »).
+# @detection secteur|préfixes de comptes|part minimale de leurs débits dans les débits de la classe 6
+@detection immobilier|313|0.3
+
+immobilier|1481|C|51,55,1481,2,4481,441,313|Emprunt encaissé, consolidé ou décaissé directement au fournisseur (crédit promoteur)|Emprunt constaté sans encaissement ni immobilisation financée|usage
+immobilier|1481|D|51,55,1481,4481,111,4463,6311|Emprunt remboursé ou converti|Emprunt soldé sans décaissement : abandon de créance ou compensation à justifier|usage
+immobilier|4417|C|6,2,3,3455,345|Facture non parvenue constatée à la clôture|FNP contre un compte inattendu|usage
+immobilier|6|D|441,448,51,55,349,6,4463,3463,4417,4432,443,444,445,343,1486,3455,2,15,28,29,39,45,49,59,13,342,4481,5,348,713|Charge enregistrée contre un fournisseur, la trésorerie, une dette sociale ou fiscale, ou une régularisation|Charge enregistrée contre un compte inattendu|fiche 4411 et usage
+immobilier|713|C|3,6|Variation des stocks de produits : stock final, ou coûts incorporés aux en-cours (promotion immobilière)|Variation contre un compte qui n'est pas un stock|fiche 6114 par analogie
+immobilier|313|D|713,313,6,441,448,4417,51,148,2,4457|Produits en cours : coûts incorporés par la variation de stocks ou directement (inventaire permanent, promotion immobilière), y compris la TVA due sur livraison à soi-même|En-cours augmenté par un compte inattendu|fiche 6114 par analogie et usage (promotion immobilière)
+immobilier|313|C|713,313,7,6|En-cours sortis par la variation de stocks ou à la livraison|En-cours diminué sans variation de stocks ni vente : sortie à justifier|usage (promotion immobilière)

@@ -1,0 +1,31 @@
+# Réglages des tests du grand livre. Format : clé = valeur   # explication
+# Pour une mission, copiez ce fichier, modifiez les valeurs utiles et passez-le avec --seuils monfichier.txt
+# (seules les clés présentes dans votre fichier remplacent celles-ci). Les valeurs modifiées sont rappelées
+# dans la feuille « Traçabilité » du classeur.
+
+arrondi = 10                 # DH : en dessous, une régularisation est un écart d'arrondi (fin de classement)
+especes_fournisseur = 5000   # DH par jour et par fournisseur (CGI art. 11-II)
+especes_encaissement = 20000 # DH (CGI art. 193)
+sous_seuil_part = 0.9        # « juste sous le seuil » : à partir de 90 % du seuil
+sous_seuil_minimum = 3       # nombre de décaissements juste sous le seuil pour le signaler
+doublon_jours = 7            # même compte, même montant, même libellé à moins de N jours
+doublon_repetitions = 3      # au-delà de N occurrences identiques : opération récurrente, pas un doublon
+cloture_jours = 5            # derniers jours de l'exercice examinés pour la séparation des exercices
+cloture_facteur = 3          # concentration signalée si ces jours pèsent N fois leur poids normal
+od_cloture_jours = 3         # opérations diverses de résultat des N derniers jours
+extourne_jours_avant = 16    # annulations recherchées à partir de N jours avant la clôture
+extourne_ecart_jours = 31    # écart maximum entre une écriture et son annulation
+extreme_z = 3.5              # montant extrême : écart robuste (sur le logarithme) au-delà de N
+extreme_ratio = 5            # … et montant supérieur à N fois le montant habituel du compte
+extreme_lignes_minimum = 12  # … pour un compte d'au moins N lignes
+mois_haut = 2.5              # mois hors tendance : plus de N fois la médiane mensuelle
+mois_bas = 0.3               # … ou moins de N fois la médiane
+benford_minimum = 300        # nombre de montants en dessous duquel la loi de Benford n'est pas testée
+od_rond_minimum = 10000      # DH : opération diverse à montant rond signalée à partir de ce montant
+dimanche_part = 0.03         # journal mouvementé tous les jours : au moins N de ses écritures un dimanche
+dimanche_minimum = 10        # … et au moins N écritures un dimanche
+numerotation_minimum = 20    # numérotation périodique : au moins N numéros réutilisés dans un journal
+centralisation_lignes = 60   # écriture de plus de N lignes : centralisation, paires de comptes non jugées
+partiel_ecart = 0.01         # grand livre partiel : écart débit - crédit supérieur à N du total
+n1_variation = 0.5           # comparaison avec N-1 : variation d'un compte de gestion au-delà de N
+n1_tiers_part = 0.1          # comparaison avec N-1 : tiers nouveau pesant plus de N des achats ou des ventes

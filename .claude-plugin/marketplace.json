@@ -9,7 +9,7 @@
       "name": "maroc-revue-comptable",
       "source": "./",
       "description": "Revue comptable, fiscale et juridique des sociétés marocaines. À partir d'une balance ou d'un grand livre : états de synthèse CGNC avec revue analytique N/N-1, liasse DGI, audit de cohérence, risques par compte au regard du CGI 2026, du droit des sociétés et du code de commerce, textes cités via Houjja.",
-      "version": "0.4.2"
+      "version": "0.5.0"
     }
   ]
 }

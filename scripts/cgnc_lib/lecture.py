@@ -56,13 +56,29 @@ def une_date(v):
         return v.date()
     if isinstance(v, dt.date):
         return v
-    s = str(v or "").strip()
+    if v is None or isinstance(v, (int, float)):
+        return None
+    s = str(v).strip()
+    # tri rapide : une date écrite en texte a 6 à 19 caractères, commence par un chiffre et porte un séparateur
+    if not 6 <= len(s) <= 19 or not s[0].isdigit() or not any(c in s for c in "/-."):
+        return None
+    try:
+        return _DATES[s]
+    except KeyError:
+        pass
+    r = None
     for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%y", "%d.%m.%Y", "%Y/%m/%d", "%Y-%m-%d %H:%M:%S"):
         try:
-            return dt.datetime.strptime(s[:19], fmt).date()
+            r = dt.datetime.strptime(s, fmt).date()
+            break
         except ValueError:
             continue
-    return None
+    if len(_DATES) < 100000:
+        _DATES[s] = r
+    return r
+
+
+_DATES: dict = {}
 
 
 def _lettre_vers_index(c: str) -> int:
@@ -75,11 +91,45 @@ def _lettre_vers_index(c: str) -> int:
     return n - 1
 
 
+def _convertir_xls(chemin: str) -> str:
+    """Convertit un classeur .xls en .xlsx dans un dossier temporaire, avec Excel (Windows) ou LibreOffice.
+    Sans l'un ni l'autre, dit quoi faire. La bibliothèque xlrd, si elle est installée, évite cette conversion."""
+    import shutil
+    import subprocess
+    import tempfile
+    dossier = tempfile.mkdtemp(prefix="cgnc_xls_")
+    cible = os.path.join(dossier, os.path.splitext(os.path.basename(chemin))[0] + ".xlsx")
+    src = os.path.abspath(chemin)
+    if os.name == "nt" and shutil.which("powershell"):
+        script = ("$e = New-Object -ComObject Excel.Application; $e.Visible = $false; $e.DisplayAlerts = $false; "
+                  "try { $w = $e.Workbooks.Open($env:CGNC_SRC, 0, $true); $w.SaveAs($env:CGNC_DST, 51); $w.Close($false) } "
+                  "finally { $e.Quit() }")
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], check=True, timeout=300,
+                           capture_output=True, env={**os.environ, "CGNC_SRC": src, "CGNC_DST": cible})
+        except (subprocess.SubprocessError, OSError):
+            pass
+        if os.path.exists(cible):
+            return cible
+    office = shutil.which("soffice") or shutil.which("libreoffice")
+    if office:
+        try:
+            subprocess.run([office, "--headless", "--convert-to", "xlsx", "--outdir", dossier, src], check=True, timeout=300,
+                           capture_output=True)
+        except (subprocess.SubprocessError, OSError):
+            pass
+        if os.path.exists(cible):
+            return cible
+    raise SystemExit("Fichier .xls (ancien format Excel) : pour le lire, installez la bibliothèque xlrd (pip install xlrd), "
+                     "ou Excel ou LibreOffice sur ce poste, ou enregistrez le fichier en .xlsx.")
+
+
 def lire_tableau(chemin: str, feuille: str | None = None) -> tuple[list[list], str, list[str]]:
     """Retourne (lignes, feuille retenue, feuilles disponibles)."""
     ext = os.path.splitext(chemin)[1].lower()
     if ext in (".csv", ".txt", ".tsv"):
-        brut = open(chemin, "rb").read()
+        with open(chemin, "rb") as fichier:
+            brut = fichier.read()
         for enc in ("utf-8-sig", "cp1252", "latin-1"):
             try:
                 texte = brut.decode(enc)
@@ -93,7 +143,27 @@ def lire_tableau(chemin: str, feuille: str | None = None) -> tuple[list[list], s
             dialecte.delimiter = ";"
         return [list(r) for r in csv.reader(texte.splitlines(), dialecte)], "", []
     if ext == ".xls":
-        raise SystemExit("Format .xls ancien : enregistrez le fichier en .xlsx puis relancez.")
+        try:
+            import xlrd
+        except ImportError:
+            chemin = _convertir_xls(chemin)
+        else:
+            cl = xlrd.open_workbook(chemin)
+            noms = cl.sheet_names()
+            fe = cl.sheet_by_name(feuille) if feuille else max(cl.sheets(), key=lambda w: w.nrows * w.ncols)
+            lignes = []
+            for r in range(fe.nrows):
+                ligne = []
+                for c in fe.row(r):
+                    if c.ctype == xlrd.XL_CELL_DATE:
+                        try:
+                            ligne.append(xlrd.xldate_as_datetime(c.value, cl.datemode))
+                        except Exception:
+                            ligne.append(c.value)
+                    else:
+                        ligne.append(None if c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK) else c.value)
+                lignes.append(ligne)
+            return lignes, fe.name, noms
     import openpyxl
 
     wb = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
