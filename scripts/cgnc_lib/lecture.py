@@ -113,7 +113,7 @@ CLES = {
     "credit": ("credit", "crediteur", "cred"),
     "solde": ("solde", "balance"),
     "date": ("date",),
-    "journal": ("journal", "jnl", "code journal", "jal"),
+    "journal": ("journal", "jnl", "code journal", "jal", "code j", "cj", "code jal", "code jnl"),
     "piece": ("piece", "n piece", "num piece", "document", "ecriture", "folio"),
     "contrepartie": ("c partie", "contrepartie", "contre partie", "cpartie"),
     "lettrage": ("lettrage", "lettre", "let"),
@@ -406,13 +406,22 @@ def lire_grand_livre(chemin: str, feuille: str | None = None, colonnes: dict | N
     else:
         h = (ligne_entete - 1) if ligne_entete else trouver_entete(lignes)
         if h < 0:
-            raise SystemExit("En-tête du grand livre introuvable : précisez --colonnes.")
-        idx = {}
-        for i, c in enumerate(lignes[h]):
-            r = _role(c)
-            if r and r not in idx:
-                idx[r] = i
-        debut = h + 1
+            devine = deviner_colonnes_gl(lignes)
+            if devine is None:
+                raise SystemExit("En-tête du grand livre introuvable : précisez --colonnes.")
+            idx = devine
+            debut = 0
+            gl.notes.append("Grand livre sans ligne d'en-tête : colonnes reconnues d'après leur contenu ("
+                            + ", ".join(f"{k} = colonne {v + 1}" for k, v in sorted(devine.items(), key=lambda x: x[1]))
+                            + "). Vérifiez-les, ou précisez --colonnes-gl.")
+            h = None
+        if h is not None:
+            idx = {}
+            for i, c in enumerate(lignes[h]):
+                r = _role(c)
+                if r and r not in idx:
+                    idx[r] = i
+            debut = h + 1
     if not ({"debit", "credit"} <= set(idx) or "montant" in idx):
         raise SystemExit("Colonnes débit/crédit introuvables dans le grand livre : précisez --colonnes.")
 
@@ -460,6 +469,74 @@ def lire_grand_livre(chemin: str, feuille: str | None = None, colonnes: dict | N
                       "colonnes": {k: v + 1 for k, v in idx.items()}}
     _profiler_journaux(gl, journaux_an)
     return gl
+
+
+def deviner_colonnes_gl(lignes: list[list]) -> dict | None:
+    """Reconnaît les colonnes d'un grand livre sans en-tête d'après leur contenu.
+
+    Cherche : un compte (4 chiffres ou plus), une date, deux colonnes de montants rarement remplies
+    ensemble (débit, crédit), puis parmi le reste le journal (peu de codes courts différents), la pièce
+    (beaucoup de valeurs courtes), le libellé (texte le plus long) et le lettrage (peu rempli)."""
+    rows = [l for l in lignes if l and re.match(r"^\s*\d{4,}", str(l[0] if l[0] is not None else ""))
+            and any(une_date(v) for v in l[1:4])][:400]
+    if len(rows) < 10:
+        return None
+    n = max(len(l) for l in rows)
+
+    def col(i):
+        return [l[i] if i < len(l) else None for l in rows]
+
+    def rempli(v):
+        return v not in (None, "")
+
+    stats = []
+    for i in range(n):
+        vs = col(i)
+        nv = [v for v in vs if rempli(v)]
+        stats.append({
+            "rempli": len(nv) / len(rows),
+            "compte": sum(bool(re.match(r"^\d{4,}\w*$", str(v).strip())) for v in nv) / max(len(nv), 1),
+            "date": sum(une_date(v) is not None for v in nv) / max(len(nv), 1),
+            "num": sum(isinstance(v, (int, float)) or bool(re.match(r"^-?[\d\s.,]+$", str(v).strip())) for v in nv) / max(len(nv), 1),
+            "distinct": len({str(v).strip() for v in nv}),
+            "long": sum(len(str(v)) for v in nv) / max(len(nv), 1)})
+    idx = {}
+    idx["compte"] = next((i for i, s in enumerate(stats) if s["compte"] >= 0.9 and s["rempli"] >= 0.9), None)
+    idx["date"] = next((i for i, s in enumerate(stats) if s["date"] >= 0.9 and s["rempli"] >= 0.9 and i != idx["compte"]), None)
+    if idx["compte"] is None or idx["date"] is None:
+        return None
+    # débit et crédit : deux colonnes numériques voisines, jamais remplies ensemble, qui couvrent presque toutes les lignes
+    paire = None
+    for i in range(n - 1, 0, -1):
+        a, b = col(i - 1), col(i)
+        if stats[i - 1]["num"] < 0.95 or stats[i]["num"] < 0.95 or i - 1 in (idx["compte"], idx["date"]):
+            continue
+        ensemble = sum(bool(rempli(x) and rempli(y) and nombre(x) and nombre(y)) for x, y in zip(a, b)) / len(rows)
+        union = sum(rempli(x) or rempli(y) for x, y in zip(a, b)) / len(rows)
+        if ensemble <= 0.05 and union >= 0.9:
+            paire = (i - 1, i)
+            break
+    if paire is None:
+        return None
+    idx["debit"], idx["credit"] = paire
+    pris = set(idx.values())
+    reste = [i for i in range(n) if i not in pris and i < paire[0] and stats[i]["rempli"] > 0]
+    textes = [i for i in reste if stats[i]["num"] < 0.5]
+    if textes:
+        idx["libelle"] = max(textes, key=lambda i: stats[i]["long"])
+        reste.remove(idx["libelle"])
+    jnx = [i for i in reste if stats[i]["rempli"] >= 0.9 and stats[i]["distinct"] <= 40 and stats[i]["long"] <= 6]
+    if jnx:
+        idx["journal"] = min(jnx, key=lambda i: stats[i]["distinct"])
+        reste.remove(idx["journal"])
+    pcs = [i for i in reste if stats[i]["rempli"] >= 0.9 and stats[i]["long"] <= 12]
+    if pcs:
+        idx["piece"] = max(pcs, key=lambda i: stats[i]["distinct"])
+        reste.remove(idx["piece"])
+    lts = [i for i in reste if stats[i]["rempli"] < 0.9 and stats[i]["long"] <= 4]
+    if lts:
+        idx["lettrage"] = lts[0]
+    return {k: v for k, v in idx.items() if v is not None}
 
 
 def _profiler_journaux(gl: GrandLivre, journaux_an: list[str] | None) -> None:

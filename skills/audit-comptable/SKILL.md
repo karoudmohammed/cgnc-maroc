@@ -31,6 +31,10 @@ Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"`.
 
 Avec un grand livre, le classeur gagne quatre feuilles : « Anomalies du grand livre », « Écritures à examiner », « Profil du grand livre » et « Benford ». Le JSON les résume dans `grand_livre` (`tests`, `prioritaires`, `benford`, `regroupement`).
 
+- Lecture : un export sans ligne d'en-tête est reconnu d'après le contenu des colonnes (la note du JSON dit quelles colonnes ont été retenues : faites-la confirmer). Une pièce scindée en deux numéros consécutifs le même jour est réunie ; un journal de trésorerie à contrepartie centralisée (une ligne par pièce, la banque ou la caisse passée en totaux) est reconnu et sa contrepartie est prise en compte. `regroupement` le signale.
+- Un grand livre partiel (grand livre des tiers, sélection de comptes : classes absentes ou écart débit - crédit de plus de 1 %) est signalé par A0 ; les tests qui lisent une écriture entière n'y sont pas faits.
+- Les régularisations de moins de 10 DH restent listées mais en fin de classement, sauf si elles déséquilibrent l'écriture.
+
 - Les tests sont groupés : **A** intégrité (équilibre, numérotation, dates, libellés) ; **B** écritures inhabituelles (paires suspectes, contreparties hors fonctionnement CGNC, journal inadapté, montants ronds, doublons, extournes autour de la clôture, montants juste sous un seuil légal, cohérence des cycles) ; **C** statistiques (Benford, montants extrêmes, mois hors tendance) ; **D** séparation des exercices ; **E** tiers (client et fournisseur à la fois, soldes inversés, fournisseurs occasionnels, espèces au-delà de 5 000 DH par jour et par fournisseur).
 - Restitue d'abord les **écritures prioritaires** (score de 5 et plus) : pour chacune, ce qui est inhabituel, la pièce à demander et les trois angles (comptable, fiscal, juridique) que porte le test.
 - Le score tient à la gravité et à la **nature** des comptes touchés ; le montant ne sert qu'à départager. Ne filtre jamais une écriture parce que son montant est faible.

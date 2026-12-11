@@ -25,6 +25,8 @@ from collections import Counter, defaultdict
 from statistics import median
 
 from .lecture import TOL, GrandLivre, norm
+
+SEUIL_ARRONDI = 10.0   # DH : en dessous, une régularisation est un écart d'arrondi
 from .plan import _DATA, chiffres
 
 GRAVITES = {"anomalie": 3, "attention": 2, "information": 1}
@@ -112,7 +114,7 @@ def annee_exercice(gl: GrandLivre, exercice: str = "") -> int | None:
 
 
 class Ecriture:
-    __slots__ = ("cle", "journal", "piece", "date", "lignes", "debits", "credits", "libelle", "montant", "role")
+    __slots__ = ("cle", "journal", "piece", "date", "lignes", "debits", "credits", "libelle", "montant", "role", "implicite")
 
     def __init__(self, cle, lignes, role):
         self.cle, self.lignes, self.role = cle, lignes, role
@@ -122,7 +124,8 @@ class Ecriture:
         self.credits = [l for l in lignes if l.credit > TOL]
         libs = Counter(l.libelle.strip() for l in lignes if l.libelle.strip())
         self.libelle = libs.most_common(1)[0][0] if libs else ""
-        self.montant = round(sum(l.debit for l in lignes), 2)
+        self.montant = round(max(sum(l.debit for l in lignes), sum(l.credit for l in lignes)), 2)
+        self.implicite = ""   # contrepartie centralisée (journal de trésorerie) : compte et sens ("D" ou "C")
 
     @property
     def ref(self) -> str:
@@ -140,9 +143,77 @@ def _ecritures(gl: GrandLivre) -> tuple[list[Ecriture], str]:
         cle = (l.journal, l.piece, l.date) if avec_piece else (l.journal, l.date, norm(l.libelle))
         groupes[cle].append(l)
     mode = "pièce" if avec_piece else "journal, date et libellé (pas de numéro de pièce)"
-    # écritures non équilibrées par date : tenter le regroupement par (journal, pièce) seul
+    # Certains logiciels donnent deux numéros de pièce consécutifs à une même écriture (la ligne de TVA, par
+    # exemple) : on fusionne, dans un même journal et à une même date, les pièces déséquilibrées qui s'équilibrent
+    # ensemble.
+    ecart = lambda ls: round(sum(l.debit - l.credit for l in ls), 2)
+    par_jd = defaultdict(list)
+    for k, ls in groupes.items():
+        if abs(ecart(ls)) > TOL:
+            par_jd[(ls[0].journal, ls[0].date)].append(k)
+    fusions = 0
+    for _, cles in par_jd.items():
+        if len(cles) < 2:
+            continue
+        cles.sort(key=lambda k: (len(str(k[1])), str(k[1])) if avec_piece else str(k))
+        i = 0
+        while i < len(cles):
+            cumul, j = list(groupes[cles[i]]), i
+            while abs(ecart(cumul)) > TOL and j + 1 < len(cles):
+                j += 1
+                cumul += groupes[cles[j]]
+            if abs(ecart(cumul)) <= TOL and j > i:
+                groupes[cles[i]] = cumul
+                for k in cles[i + 1:j + 1]:
+                    del groupes[k]
+                fusions += j - i
+                i = j + 1
+            else:
+                i += 1
+    if fusions:
+        mode += f" ; {fusions} pièce(s) rattachée(s) à la pièce voisine du même journal et du même jour pour équilibrer l'écriture"
     out = [Ecriture(k, ls, gl.journaux.get(ls[0].journal, {}).get("role", "")) for k, ls in groupes.items()]
+    # Journaux de trésorerie à contrepartie centralisée : le journal s'équilibre, mais la plupart des pièces
+    # n'ont qu'un côté ; la contrepartie est le compte de trésorerie du journal, passé en totaux.
+    par_j = defaultdict(list)
+    for e in out:
+        par_j[e.journal].append(e)
+    centr = []
+    for j, es in par_j.items():
+        tot = sum(l.debit - l.credit for e in es for l in e.lignes)
+        seuls = [e for e in es if abs(ecart(e.lignes)) > TOL]
+        if abs(tot) > TOL or len(seuls) < 0.3 * len(es):
+            continue
+        tres = Counter(chiffres(l.compte)[:4] for e in es for l in e.lignes if chiffres(l.compte).startswith(("514", "516", "554")))
+        if not tres:
+            continue
+        cpt = tres.most_common(1)[0][0]
+        for e in seuls:
+            e.implicite = (cpt, "C" if ecart(e.lignes) > 0 else "D")
+        role = "caisse" if cpt.startswith("516") else "banque"
+        if j in gl.journaux and gl.journaux[j]["role"] == "operations_diverses":
+            gl.journaux[j]["role"] = role
+            for e in es:
+                e.role = role
+        centr.append(f"{j} ({cpt})")
+    if centr:
+        mode += (f" ; journal(aux) de trésorerie à contrepartie centralisée : {', '.join(centr)} — la contrepartie de "
+                 "chaque pièce est le compte de trésorerie du journal")
     return out, mode
+
+
+def partiel(gl: GrandLivre) -> str:
+    """Motif si le grand livre est un extrait (grand livre des tiers, sélection de comptes), sinon ''."""
+    d = sum(l.debit for l in gl.lignes)
+    c = sum(l.credit for l in gl.lignes)
+    classes = {chiffres(l.compte)[:1] for l in gl.lignes}
+    # extrait : classes de gestion ou de trésorerie absentes, ou écart débit - crédit de plus de 1 % (une écriture
+    # déséquilibrée isolée n'en fait pas un extrait : le test A1 la relève)
+    if abs(d - c) > 0.01 * max(d, c, 1) or not ({"6", "7"} & classes) or "5" not in classes:
+        return (f"Le grand livre fourni est un extrait (classes présentes : {', '.join(sorted(classes))} ; écart débit - crédit "
+                f"{fr(d - c)}) : les écritures n'y figurent pas en entier, les tests qui lisent une écriture complète "
+                "(équilibre, contreparties, paires de comptes, journaux, cycles) ne sont pas réalisés.")
+    return ""
 
 
 def _tiers(numero: str) -> bool:
@@ -279,6 +350,7 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
     occ: dict = defaultdict(list)          # clé d'écriture -> [(ref test, détail)]
     par_cle = {e.cle: e for e in ecr}
     nature = _niveaux_nature()
+    motif_partiel = partiel(gl)
 
     def test(ref, groupe, gravite, titre, constat, comptable="", fiscal="", juridique="", diligence="",
              cas=None, montant=None, comptes=""):
@@ -295,8 +367,10 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                 occ[e.cle].append((ref, gravite, titre, det))
 
     # =============================================================== A intégrité
-    cas = [(e, f"écart {fr(sum(l.debit - l.credit for l in e.lignes))}", sum(l.debit - l.credit for l in e.lignes))
-           for e in ecr if abs(sum(l.debit - l.credit for l in e.lignes)) > TOL]
+    if motif_partiel:
+        test("A0", "A", "information", "Grand livre partiel", motif_partiel, montant=None)
+    cas = [] if motif_partiel else [(e, f"écart {fr(sum(l.debit - l.credit for l in e.lignes))}", sum(l.debit - l.credit for l in e.lignes))
+           for e in ecr if abs(sum(l.debit - l.credit for l in e.lignes)) > TOL and not e.implicite]
     if cas:
         test("A1", "A", "anomalie", "Écritures déséquilibrées",
              f"{len(cas)} écriture(s) dont le débit diffère du crédit (regroupement par {mode})",
@@ -391,11 +465,13 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
         return best
 
     b1, b2 = defaultdict(list), defaultdict(list)
-    for e in ecr:
+    for e in ([] if motif_partiel else ecr):
         if len(e.lignes) > 60:   # écritures de centralisation : trop larges pour juger une paire
             continue
         deb = {chiffres(l.compte) for l in e.debits}
         cre = {chiffres(l.compte) for l in e.credits}
+        if e.implicite:
+            (deb if e.implicite[1] == "D" else cre).add(e.implicite[0])
         # B2 paires suspectes (le référentiel du cabinet)
         vues = set()
         for i, r in enumerate(paires):
@@ -428,14 +504,25 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
 
     # B3 journal sans rapport avec la nature de l'opération
     roles = {p["role"] for p in gl.journaux.values()}
-    b3 = []
+    familles = ((("711", "712"), "ventes", "ventes"), (("611", "612", "613", "614"), "achats", "achats"), (("617",), "paie", "paie"))
+
+    def touche(e, pref):
+        return any(chiffres(l.compte).startswith(pref) and not chiffres(l.compte).startswith(("6114", "6124")) for l in e.lignes)
+    # part des écritures de chaque journal qui touchent chaque famille : un journal fait surtout de ventes est un
+    # journal de ventes, même si son contenu ne ressemble pas au schéma habituel (promotion immobilière, par exemple)
+    part_j = defaultdict(lambda: defaultdict(float))
+    nb_j = Counter(e.journal for e in ecr)
     for e in ecr:
+        for pref, role, _ in familles:
+            if touche(e, pref):
+                part_j[e.journal][role] += 1 / nb_j[e.journal]
+    b3 = []
+    for e in ([] if motif_partiel else ecr):
         if e.role != "operations_diverses":
             continue
         for pref, role, lib in ((("711", "712"), "ventes", "ventes"), (("611", "612", "613", "614"), "achats", "achats"),
                                 (("617",), "paie", "paie")):
-            if role in roles and any(chiffres(l.compte).startswith(pref) and not chiffres(l.compte).startswith(("6114", "6124"))
-                                     for l in e.lignes):
+            if role in roles and part_j[e.journal][role] < 0.3 and touche(e, pref):
                 b3.append((e, f"opération de {lib} saisie en opérations diverses alors qu'un journal de {lib} existe", e.montant))
                 break
     if b3:
@@ -468,31 +555,42 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
              "Obtenir les pièces des montants ronds", ronds_od + ronds_cpt)
 
     # B5 doublons
+    # même compte, même montant, même sens et même libellé à moins de 7 jours ; une seule fois par écriture
     fen = defaultdict(list)
     for e in ecr:
+        vus_e = set()
         for l in e.lignes:
             n = chiffres(l.compte)
-            if n.startswith(("6147", "617", "6131", "616", "5", "445", "345", "3455")) or n[:1] not in ("2", "3", "4", "6", "7"):
+            # risque visé : charge, immobilisation ou facture fournisseur comptée deux fois, ou fournisseur payé deux
+            # fois ; les encaissements clients par échéances égales (promotion immobilière) n'en relèvent pas
+            if not (n.startswith(("6", "2")) and l.debit > TOL or n.startswith("441")) \
+                    or n.startswith(("6147", "617", "6131", "616", "6114", "6124", "619", "28", "29")):
                 continue
-            fen[(l.compte, round(l.debit, 2), round(l.credit, 2))].append((e, l))
-    dbl = []
-    for (c, d, cr), items in fen.items():
-        items = sorted((x for x in items if x[0].date), key=lambda x: x[0].date)
-        for (e1, l1), (e2, l2) in zip(items, items[1:]):
-            if e1.cle != e2.cle and (e2.date - e1.date).days <= 7 and max(d, cr) >= 1:
-                dbl.append((e2, f"{c} {fr(max(d, cr))} déjà en {e1.ref}", max(d, cr)))
+            k = (l.compte, round(l.debit, 2), round(l.credit, 2), norm(l.libelle).strip())
+            if k not in vus_e:
+                vus_e.add(k)
+                fen[k].append(e)
+    dbl, deja = [], set()
+    for (c, d, cr, lib), items in fen.items():
+        items = sorted((x for x in items if x.date), key=lambda x: x.date)
+        for e1, e2 in zip(items, items[1:]):
+            if e1.cle != e2.cle and (e2.date - e1.date).days <= 7 and e2.cle not in deja:
+                deja.add(e2.cle)
+                dbl.append((e2, f"{c} {fr(max(d, cr))} « {lib[:30]} » déjà en {e1.ref}", max(d, cr)))
     refs = defaultdict(set)
     for e in ecr:
         for l in e.lignes:
             if chiffres(l.compte).startswith("441") and l.credit > TOL:
                 for t in re.findall(r"\b(?:f|fa|fact|facture|n|no|ref)?\s*[°#:]?\s*([a-z]{0,4}\d{3,}[a-z0-9/-]*)", norm(l.libelle)):
-                    refs[(l.compte, t)].add(e.cle)
-    fac = [(par_cle[k], f"référence {t} sur {c} présente dans {len(ks)} écritures", par_cle[k].montant)
-           for (c, t), ks in refs.items() if len(ks) > 1 for k in sorted(ks, key=str)[1:]]
+                    if re.fullmatch(r"[a-z]{0,4}(19|20)\d{2}", t):
+                        continue   # une année n'est pas un numéro de facture
+                    refs[(l.compte, t, round(l.credit, 2))].add(e.cle)
+    fac = [(par_cle[k], f"facture {t} de {fr(m)} sur {c} enregistrée dans {len(ks)} écritures", m)
+           for (c, t, m), ks in refs.items() if len(ks) > 1 for k in sorted(ks, key=str)[1:]]
     if dbl or fac:
         test("B5", "B", "attention", "Doublons possibles",
-             "Même compte et même montant à moins de 7 jours dans des écritures différentes, ou même référence de "
-             "facture fournisseur enregistrée plusieurs fois",
+             "Charge, immobilisation ou fournisseur : même compte, même montant et même libellé à moins de 7 jours dans des écritures différentes, ou même "
+             "numéro de facture fournisseur pour le même montant enregistré plusieurs fois",
              "Double enregistrement : charge ou dette surévaluée", "Charge et TVA déduites deux fois (CGI art. 11-I, 101-3°)", "",
              "Rapprocher des pièces et des relevés du fournisseur", fac + dbl)
 
@@ -536,7 +634,8 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
              "encaissements en espèces (CGI art. 193)", "", "Regrouper par fournisseur et par jour ; obtenir les pièces", sous5 + sous20)
 
     # B8 cohérence des cycles
-    _cycles(gl, lignes, ecr, bal, test)
+    if not motif_partiel:
+        _cycles(gl, lignes, ecr, bal, test)
 
     # =============================================================== C statistiques
     bf = benford([max(l.debit, l.credit) for l in lignes if max(l.debit, l.credit) >= 10])
@@ -556,7 +655,8 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
     for e in ecr:
         for l in e.lignes:
             n = chiffres(l.compte)
-            if n[:1] in ("6", "7") and not n.startswith(("6114", "6124", "713", "619", "639", "659")):
+            # frais bancaires, impôts et taxes : montants hétérogènes par nature, un écart n'y signifie rien
+            if n[:1] in ("6", "7") and not n.startswith(("6114", "6124", "713", "619", "639", "659", "6147", "616")):
                 par[l.compte].append((e, max(l.debit, l.credit)))
     ext = []
     for c, xs in par.items():
@@ -603,10 +703,12 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
         fin = dt.date(annee, 12, 31)
         for fam, prefs, cote, lib in (("ventes", ("711", "712"), "credit", "Ventes"),
                                       ("achats", ("611", "612", "613", "614"), "debit", "Achats et charges externes")):
+            hors = ("6114", "6124", "6147")
             tot = sum(getattr(l, cote) for l in lignes if chiffres(l.compte).startswith(prefs)
-                      and not chiffres(l.compte).startswith(("6114", "6124")) and l.date and l.date.year == annee)
+                      and not chiffres(l.compte).startswith(hors) and l.date and l.date.year == annee)
             der = [(e, l) for e in ecr for l in e.lignes if e.date and dt.date(annee, 12, 27) <= e.date <= fin
-                   and chiffres(l.compte).startswith(prefs) and not chiffres(l.compte).startswith(("6114", "6124"))]
+                   and chiffres(l.compte).startswith(prefs) and not chiffres(l.compte).startswith(hors)]
+            der.sort(key=lambda x: -getattr(x[1], cote))
             m = sum(getattr(l, cote) for _, l in der)
             if tot > 0 and m > 3 * tot * 5 / 365:
                 test("D1", "D", "attention", f"{lib} concentrées sur les derniers jours de l'exercice",
@@ -650,6 +752,10 @@ def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
                     break
         refs_ = sorted({r for r, *_ in liste})
         score = max(GRAVITES[g] for _, g, _, _ in liste) + nat + (len(refs_) - 1)
+        # écart d'arrondi : une régularisation de moins de 10 DH reste listée, en fin de classement, sauf si elle
+        # déséquilibre l'écriture
+        if e.montant < SEUIL_ARRONDI and "A1" not in refs_:
+            score = min(score, 1)
         ecritures.append({"score": score, "journal": e.journal, "piece": e.piece, "date": e.date, "libelle": e.libelle,
                           "debits": ", ".join(sorted({l.compte for l in e.debits})),
                           "credits": ", ".join(sorted({l.compte for l in e.credits})), "montant": e.montant,
@@ -717,8 +823,11 @@ def _cycles(gl, lignes, ecr, bal, test):
             "Ventes exonérées, à l'export, ou TVA oubliée",
             "Exonération à justifier ligne par ligne (attestations, documents d'export) ; à défaut TVA due (CGI art. 108)", "",
             "Identifier la nature de chaque vente sans TVA", sum(e.montant for e in sans_tva))
-    if mvt("4455", "C") > TOL and mvt("4456") < TOL:
-        cyc("attention", "TVA facturée jamais liquidée", "La TVA facturée (4455) n'est jamais virée à la TVA due (4456)",
+    liquidee = sum(l.debit for e in ecr for l in e.lignes if chiffres(l.compte).startswith("4455")
+                   and not any(chiffres(x.compte).startswith("342") for x in e.lignes))
+    if mvt("4455", "C") > TOL and liquidee < TOL:
+        cyc("attention", "TVA facturée jamais liquidée", "La TVA facturée (4455) n'est jamais soldée par une déclaration "
+            "(ni virée à la TVA due 4456, ni imputée sur la TVA récupérable)",
             "Les déclarations de TVA ne sont pas traduites en comptabilité",
             "Rapprocher le grand livre des déclarations de TVA déposées (CGI art. 108, 110)", "",
             "Obtenir les déclarations de TVA de l'exercice")
