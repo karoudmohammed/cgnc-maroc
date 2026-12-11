@@ -18,7 +18,8 @@ from .lecture import TOL, GrandLivre, _role, lire_tableau, nombre, norm, trouver
 from .plan import chiffres, intitule
 
 CYCLES = ["Tenue des comptes", "Trésorerie", "Clients et ventes", "Fournisseurs et achats", "Stocks", "Immobilisations",
-          "Paie", "TVA", "Impôts et taxes", "Capitaux propres", "Associés et parties liées", "Clôture", "Comparaison N-1", "Autres"]
+          "Paie", "TVA", "Impôts et taxes", "Capitaux propres", "Associés et parties liées", "Clôture", "Liasse fiscale",
+          "Comparaison N-1", "Autres"]
 
 
 def _n(l) -> str:

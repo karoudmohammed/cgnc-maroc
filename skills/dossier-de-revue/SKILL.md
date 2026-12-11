@@ -22,7 +22,7 @@ Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"`.
 
 1. `python cgnc.py dossier etat "CHEMIN"` : vérifie ce qui est fourni. Si un fichier est rangé au mauvais endroit (`fournis["à vérifier"]`), dis-le.
 2. `python cgnc.py dossier lancer "CHEMIN"` : écrit dans `9 Travaux` :
-   - `Revue des comptes.xlsx` : synthèse, points à traiter par cycle, pièces à demander, écritures proposées, écritures à examiner, feuilles par cycle (banque, TVA, paie, clients et fournisseurs, parties liées, immobilisations), détail ;
+   - `Revue des comptes.xlsx` : synthèse, points à traiter par cycle, pièces à demander, écritures proposées, écritures à examiner, feuilles par cycle (banque, TVA, paie, clients et fournisseurs, parties liées, immobilisations), « Liasse fiscale » si une liasse remplie est fournie, détail ;
    - `Note de synthèse.docx` : la note pour le dossier, à relire et signer ;
    - `Demande de pièces.xlsx` : la liste à envoyer au client (sans les motifs internes) ;
    - `États de synthèse.xlsx`, et `Liasse remplie.xlsm` si un modèle de liasse est dans `5 Fiscal`.
@@ -38,6 +38,7 @@ Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"`.
 
 - **Fiche du dossier** (`Fiche du dossier.txt`) : société, exercice, secteur (vide = déduit du grand livre ; general, immobilier, agricole, association), forme juridique, compte de banque à rapprocher. Propose de la compléter si le secteur ou la forme comptent pour un point juridique.
 - **Réglages de la mission** : un fichier `Réglages de la mission.txt` à la racine (mêmes clés que `data/seuils.txt`) est appliqué et rappelé dans la feuille Traçabilité.
+- **Liasse fiscale** : la liasse remplie (Excel) de l'exercice et celle de l'exercice précédent vont dans `5 Fiscal` ; elles sont reconnues à leur contenu et distinguées du modèle vide. Elles sont rapprochées de la balance et chaque tableau est lu sous les trois angles (voir la skill `audit-comptable`). La forme juridique de la fiche sert à la règle de réserve légale (SA : loi 17-95 ; SARL : Dahir des obligations et contrats).
 - **Déclarations de TVA** : le modèle `5 Fiscal/Déclarations TVA.xlsx` est créé vide ; tant qu'il n'est pas rempli, le rapprochement n'est pas fait.
 - **Relevés bancaires** : Excel ou CSV avec date, libellé, débit et crédit (ou montant signé) et, si possible, le solde. Un PDF ne peut pas être rapproché : demande l'export.
 - **Documents PDF** (paie, juridique, tiers) : classés, pas lus par le programme. Tu peux les lire toi-même à la demande pour répondre à un point, en citant la pièce.

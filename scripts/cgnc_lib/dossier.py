@@ -25,13 +25,14 @@ STRUCTURE = [
      "Comparatif des états, continuité des soldes, comparaison des comptes d'une année sur l'autre.", False),
     ("4 Banque", "Relevés bancaires de l'exercice et du mois suivant la clôture, un fichier par compte (Excel ou CSV).",
      "Rapprochement bancaire.", False),
-    ("5 Fiscal", "Déclarations de TVA (modèle « Déclarations TVA » à remplir), liasse fiscale de l'exercice précédent, "
-                 "modèle de liasse DGI à remplir (.xlsm).", "Rapprochement des déclarations de TVA, remplissage de la liasse.", False),
+    ("5 Fiscal", "Déclarations de TVA (modèle « Déclarations TVA » à remplir), liasse fiscale remplie de l'exercice et de "
+                 "l'exercice précédent (Excel), modèle de liasse DGI vide à remplir (.xlsm).",
+     "Rapprochement des déclarations de TVA, rapprochement et lecture de la liasse, remplissage de la liasse.", False),
     ("6 Social", "Journal de paie annuel, bordereaux CNSS, déclaration annuelle des salaires (PDF acceptés).",
      "Pièces justificatives de la paie (classées, non lues par l'outil).", False),
     ("7 Juridique", "Statuts, procès-verbaux d'assemblée et du conseil, registre des conventions, rapport du commissaire aux comptes.",
      "Conventions avec les associés, affectation du résultat, dividendes (classés, non lus par l'outil).", False),
-    ("8 Immobilisations et tiers", "Tableau des immobilisations, relevés et confirmations des clients et des fournisseurs.",
+    ("8 Immobilisations et tiers", "Tableau des immobilisations, contrats de crédit-bail, baux, actes d'acquisition.",
      "Pièces justificatives (classées, non lues par l'outil).", False),
     (TRAVAUX, "Classeurs et notes établis par la revue. Les réponses et statuts saisis y sont repris à chaque mise à jour.",
      "", False),
@@ -77,13 +78,18 @@ def _modele_tva(chemin: str, exercice: str) -> None:
 
 
 def type_fichier(chemin: str) -> str:
-    """balance, grand livre, relevé, déclarations TVA, modèle de liasse, document (PDF, image…), autre."""
+    """balance, grand livre, relevé, déclarations TVA, liasse (remplie), modèle de liasse, document (PDF, image…), autre."""
     nom = os.path.basename(chemin).lower()
     ext = os.path.splitext(nom)[1]
     if nom.startswith(("~$", ".")):
         return "ignoré"
-    if ext == ".xlsm":
-        return "modèle de liasse"
+    if ext in (".xlsm", ".xlsx"):
+        from .liasse_lecture import nature
+        n = nature(chemin)
+        if n == "liasse":
+            return "liasse"
+        if n == "modèle" or ext == ".xlsm":
+            return "modèle de liasse"
     if ext not in EXT_TABLEAU:
         return "document"
     try:
@@ -137,7 +143,8 @@ def creer(racine: str, societe: str = "", exercice: str = "", secteur: str = "")
         bas = nom.lower()
         dest = {"balance": "3 Exercice précédent" if any(k in bas for k in ("n-1", "n_1", "precedent", "précédent")) else "1 Balance",
                 "grand livre": "3 Exercice précédent" if any(k in bas for k in ("n-1", "n_1", "precedent", "précédent")) else "2 Grand livre",
-                "relevé bancaire": "4 Banque", "déclarations TVA": "5 Fiscal", "modèle de liasse": "5 Fiscal"}.get(t)
+                "relevé bancaire": "4 Banque", "déclarations TVA": "5 Fiscal", "modèle de liasse": "5 Fiscal",
+                "liasse": "5 Fiscal"}.get(t)
         if dest is None and t == "document":
             dest = ("6 Social" if any(k in bas for k in ("paie", "cnss", "salaire", "bds")) else
                     "7 Juridique" if any(k in bas for k in ("statut", "pv", "proces", "procès", "assemblee", "assemblée", "convention")) else
@@ -168,7 +175,7 @@ def etat(racine: str) -> dict:
         raise SystemExit(f"{racine} : ce n'est pas un dossier de revue (créez d'abord l'arborescence).")
     fiche = lire_fiche(racine)
     trouve = {"balance": [], "grand livre": [], "balance N-1": [], "grand livre N-1": [], "relevés": [], "déclarations TVA": [],
-              "modèle de liasse": [], "documents": [], "à vérifier": []}
+              "modèle de liasse": [], "liasse": [], "documents": [], "à vérifier": []}
     for sous, *_ in STRUCTURE:
         if sous == TRAVAUX:
             continue
@@ -189,6 +196,8 @@ def etat(racine: str) -> dict:
                     trouve["déclarations TVA"].append(ch)
             elif sous == "5 Fiscal" and t == "modèle de liasse":
                 trouve["modèle de liasse"].append(ch)
+            elif sous in ("5 Fiscal", "3 Exercice précédent") and t == "liasse":
+                trouve["liasse"].append(ch)
             elif t == "document" or sous in ("6 Social", "7 Juridique", "8 Immobilisations et tiers"):
                 trouve["documents"].append(ch)
             else:
@@ -226,6 +235,11 @@ def etat(racine: str) -> dict:
         manque.append({"document": "Déclarations de TVA : remplir « 5 Fiscal/Déclarations TVA.xlsx »", "indispensable": False})
     if trouve["modèle de liasse"]:
         possible.append("Remplissage de la liasse fiscale")
+    if trouve["liasse"]:
+        possible.append(f"Rapprochement de la liasse fiscale avec la comptabilité ({len(trouve['liasse'])} liasse(s))")
+    else:
+        manque.append({"document": "Liasse fiscale remplie de l'exercice, et celle de l'exercice précédent, en Excel (5 Fiscal)",
+                       "indispensable": False})
     for sous, msg in (("6 Social", "Journal de paie et bordereaux CNSS (6 Social)"),
                       ("7 Juridique", "Statuts, PV et registre des conventions (7 Juridique)")):
         if not _fichiers(racine, sous):

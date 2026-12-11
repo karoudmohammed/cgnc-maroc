@@ -417,5 +417,87 @@ class DossierDeMission(Base):
         self.assertTrue(os.path.exists(self.chemin("evol.xlsx")))
 
 
+class LiasseFiscale(Base):
+    def setUp(self):
+        super().setUp()
+        self.liasse = generer.generer_liasse(self.chemin("liasse.xlsx"), self.bal_csv)
+
+    def test_lecture_et_nature(self):
+        from cgnc_lib import dossier as D
+        from cgnc_lib import liasse_lecture as LL
+        self.assertEqual(LL.nature(self.liasse), "liasse")
+        self.assertEqual(D.type_fichier(self.liasse), "liasse")
+        self.assertIsNone(LL.nature(self.bal_csv))
+        L_ = LL.lire(self.liasse)
+        self.assertEqual(L_["annee"], 2025)
+        self.assertEqual(len(L_["t13"]["associes"]), 2)
+        self.assertEqual(L_["t14"]["affectation"]["dividendes"], 50000)
+
+    def test_controles(self):
+        from cgnc_lib import liasse_controles as LC
+        from cgnc_lib import liasse_lecture as LL
+        bal = L.lire_balance(self.bal_csv)
+        r = LC.controler(LL.lire(self.liasse), None, bal, forme="SARL", exercice="2025")
+        ecarts = [x for x in r["rapprochements"] if abs(x["ecart"]) > 1.5 and x["tableau"] in ("Bilan actif", "Bilan passif", "CPC")]
+        self.assertEqual(ecarts, [], "une liasse tirée de la balance doit concorder")
+        titres_ = {c["titre"] for c in r["constats"]}
+        for t in ("Mouvements de titres entre associés", "Dotation à la réserve légale insuffisante",
+                  "Retenue à la source sur les dividendes distribués", "Locations comptabilisées sans tableau 19"):
+            self.assertIn(t, titres_)
+        div = {x["nom"]: x for x in r["sections"]["dividendes"]}
+        self.assertEqual(div["ALPHA HOLDING"]["retenue"], 0.0)
+        self.assertAlmostEqual(div["Ahmed TEST"]["retenue"], round(50000 * 4000 / 6000 * 0.125, 2), places=2)
+        self.assertTrue(any(d["piece"].startswith("Actes de cession") for d in r["demandes"]))
+
+    def test_onglet_de_la_revue(self):
+        sortie = self.chemin("revue_liasse.xlsx")
+        d = cli("audit", "--balance", self.bal_csv, "--gl", self.gl_csv, "--exercice", "2025", "--societe", "TEST",
+                "--liasse", self.liasse, "--forme", "SARL", "--sortie", sortie)
+        self.assertIn("Liasse fiscale", d["points"]["par_cycle"])
+        wb = openpyxl.load_workbook(sortie)
+        self.assertIn("Liasse fiscale", wb.sheetnames)
+        for ws in wb:
+            for ligne in ws.iter_rows(values_only=True):
+                for v in ligne:
+                    if isinstance(v, str) and not v.startswith("="):
+                        for mot in DossierDeMission.MOTS_INTERDITS:
+                            self.assertNotIn(mot, v.lower(), f"{ws.title} : {v[:120]}")
+
+
+class Ratios(Base):
+    def test_comptes_retenus(self):
+        from cgnc_lib import ratios as RA
+        bal = L.lire_balance(self.bal_csv)
+        r = RA.preparer(bal, None, None, [], "2025", "SARL")
+        par = {x["cle"]: x for x in r["lignes"]}
+        achats = bal.somme(("6111", "6121", "6122", "6123", "6125", "6126", "613", "614")) + bal.somme(("34552",), "md")
+        from cgnc_lib import etats as E
+        fournisseurs = E.calculer(bal)["passif"]["441"]  # soldes créditeurs, comme au bilan
+        self.assertAlmostEqual(par["dpo"]["n"], fournisseurs / achats * 360, places=4)
+        ca = -bal.somme(("711", "712"))
+        self.assertAlmostEqual(par["marge_brute"]["n"], (-bal.somme(("711",)) - bal.somme(("611",))) / -bal.somme(("711",)), places=4)
+        self.assertAlmostEqual(par["interets_ca"]["n"], bal.somme(("631",)) / ca, places=6)
+        self.assertEqual(r["source_n1"], "soldes d'ouverture de la balance (bilan seulement)")
+        self.assertIsNotNone(par["autonomie"]["n1"])
+        self.assertIsNone(par["rn_ca"]["n1"])
+
+    def test_exercice_precedent_tire_de_la_liasse(self):
+        from cgnc_lib import liasse_lecture as LL
+        from cgnc_lib import ratios as RA
+        l1 = LL.lire(generer.generer_liasse(self.chemin("liasse_2024.xlsx"), self.bal_csv, annee=2024))
+        bal = L.lire_balance(self.bal_csv)
+        r = RA.preparer(bal, None, None, [l1], "2025", "")
+        self.assertEqual(r["source_n1"], "liasse fiscale de l'exercice précédent")
+        par = {x["cle"]: x for x in r["lignes"]}
+        for k in ("autonomie", "liq_gen", "rn_ca", "pers_va"):
+            self.assertAlmostEqual(par[k]["n"], par[k]["n1"], places=4, msg=k)
+
+    def test_onglet_dans_les_deux_classeurs(self):
+        cli("etats", "--balance", self.bal_csv, "--exercice", "2025", "--sortie", self.chemin("etats.xlsx"))
+        cli("audit", "--balance", self.bal_csv, "--exercice", "2025", "--sortie", self.chemin("revue_r.xlsx"))
+        for n in ("etats.xlsx", "revue_r.xlsx"):
+            self.assertIn("Ratios", openpyxl.load_workbook(self.chemin(n)).sheetnames, n)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

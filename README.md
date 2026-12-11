@@ -33,12 +33,13 @@ flowchart LR
 | Vous voulez… | Le plugin vous donne… |
 |---|---|
 | Les **états de synthèse** d'un client | Bilan, CPC, ESG, Tableau de financement (modèle normal), contrôlés et équilibrés |
-| **Comprendre ce qui a bougé** d'une année sur l'autre | Une revue analytique : variations des postes, des soldes de gestion et de 15 ratios |
+| **Comprendre ce qui a bougé** d'une année sur l'autre | Une revue analytique des postes et des soldes de gestion, et une analyse par ratios sur deux exercices (structure, liquidité, rotations, rentabilité, fiscalité), chaque ratio avec ses comptes et sa lecture |
 | **Fiabiliser** une balance ou un grand livre | Les incohérences au regard du CGNC, classées de la plus grave à la simple information |
 | Savoir **où regarder en priorité** | Les comptes sensibles par nature, et si leur solde traîne depuis l'exercice précédent |
 | **Fouiller un grand livre** | Les écritures inhabituelles classées par priorité, les statistiques du grand livre et la loi de Benford |
 | Préparer la **revue fiscale et juridique** | Pour chaque compte, l'impôt ou la règle de droit en jeu, le risque, la déclaration ou formalité liée, et le texte à relire |
 | Gagner du temps sur la **liasse** | Une copie de votre modèle de liasse DGI, remplie avec les balances N et N-1 |
+| **Contrôler une liasse** déjà remplie | Chaque tableau rapproché de la comptabilité, le passage au résultat fiscal vérifié, et ce que disent les associés, la distribution, les bailleurs, les prêteurs et les sociétés détenues sur les retenues à la source et les règles de droit |
 | Une réponse sur **un compte** ou une écriture | L'explication du compte, son rattachement au CGNC, l'écriture proposée, textes à l'appui |
 
 ---
@@ -73,10 +74,10 @@ SOCIETE X 2025/
 ├── 2 Grand livre/                grand livre de l'exercice                   (indispensable)
 ├── 3 Exercice précédent/         balance et grand livre N-1
 ├── 4 Banque/                     relevés bancaires en Excel ou CSV, un par compte
-├── 5 Fiscal/                     déclarations de TVA (modèle fourni), modèle de liasse .xlsm
+├── 5 Fiscal/                     déclarations de TVA (modèle fourni), liasses remplies N et N-1, modèle de liasse .xlsm
 ├── 6 Social/                     journal de paie, bordereaux CNSS              (classés, non lus)
 ├── 7 Juridique/                  statuts, PV, registre des conventions         (classés, non lus)
-├── 8 Immobilisations et tiers/   tableau des immobilisations, confirmations   (classés, non lus)
+├── 8 Immobilisations et tiers/   immobilisations, crédit-bail, baux           (classés, non lus)
 ├── 9 Travaux/                    ce que produit la revue, et les versions précédentes
 ├── Fiche du dossier.txt          société, exercice, secteur, forme juridique
 └── LISEZ-MOI.txt
@@ -128,7 +129,8 @@ Les couleurs disent la même chose partout :
 | Bilan Actif, Bilan Passif, CPC | Les états du modèle normal, avec N-1 si fourni |
 | ESG | Tableau de formation des résultats et capacité d'autofinancement |
 | Tableau de financement | Emplois et ressources de l'exercice |
-| **Revue analytique** | Chaque poste, solde de gestion et ratio : N, N-1, variation. Une colonne vide pour noter l'explication obtenue du client |
+| **Revue analytique** | Chaque poste et solde de gestion : N, N-1, variation. Une colonne vide pour noter l'explication obtenue du client |
+| **Ratios** | Une trentaine de ratios sur deux exercices, avec les comptes retenus, le signal (seuil légal, changement de signe, variation d'au moins 20 %) et la lecture comptable, fiscale ou juridique. Sans balance N-1, l'exercice précédent vient de la liasse fiscale, sinon des soldes d'ouverture (bilan seulement) |
 | Variations par compte | Le détail compte par compte, pour expliquer une variation |
 | Contrôles | Les vérifications d'équilibre : « Conforme » ou « Écart » |
 | Affectation des comptes | Où chaque compte a été classé, et pourquoi |
@@ -205,7 +207,25 @@ Les 413 comptes du plan CGNC (classes 1 à 7) ont été examinés sous l'angle f
 | Espèces *(avec le grand livre)* | Paiements et encaissements au-delà des seuils légaux |
 | Prescription | Jusqu'à quand l'exercice peut-il être contrôlé ? |
 
-Ce sont des **ordres de grandeur** pour orienter la revue, calculés à partir de la balance (taux normal, clôture au 31 décembre). Ils ne remplacent pas la liasse fiscale.
+Ce sont des **ordres de grandeur** pour orienter la revue, calculés à partir de la balance (taux normal, clôture au 31 décembre).
+
+### La liasse fiscale, tableau par tableau
+
+Fournissez la liasse remplie (Excel), et si possible celle de l'exercice précédent : l'onglet « Liasse fiscale » du classeur la rapproche de la comptabilité et la lit sous les trois angles.
+
+| Tableau | Rapproché de | Ce qu'il apprend à la revue |
+|---|---|---|
+| Bilan, CPC, T5, TF | Les états établis sur la balance | Une liasse qui ne reprend pas la comptabilité ; des tableaux qui ne concordent pas entre eux |
+| T3 Résultat fiscal | Le CPC | Réintégrations et déductions attendues : impôt, amendes, libéralités, dons, cadeaux, espèces, écarts de conversion, dividendes reçus, provisions, intérêts des associés, véhicules ; déficits imputés ; impôt dû |
+| T4, T8, T16, T7, T10 | Comptes 2, 28, 6132, 651, 751 | Biens non amortis, non-valeurs, véhicules au-delà de 400 000 DH, crédit-bail, cessions et régularisation de TVA |
+| T9, T20 | Comptes 29, 39, 45, 15, 31, dotations et reprises | Provisions incohérentes avec le CPC, provisions à justifier |
+| T11 Titres de participation | Comptes 251, 2951, 7321 | Sociétés liées, prix de transfert, titres à déprécier |
+| T12 TVA | Comptes 4455, 3455, 4456 | Chiffre d'affaires sans TVA (export à justifier), crédit persistant |
+| T13 Capital | Compte 1111 | Type de chaque associé, cessions de titres à enregistrer et à agréer, capital non libéré |
+| T14 Affectation | Comptes 114, 115, 116, 4465 | Réserve légale (SA : loi 17-95 ; SARL : Dahir des obligations et contrats), dividende fictif, retenue par associé |
+| T18 Prêts | Compte 63114 | Intérêts non déductibles, retenue de 20 %, comptes d'associés débiteurs interdits |
+| T19 Locations | Compte 6131 | Retenue sur loyers selon le bailleur et le montant, local loué à un associé |
+| C4, C6, A2 | — | Opérations en devises (retenue sur non-résidents), changements de méthode et dérogations |
 
 ---
 
@@ -336,7 +356,7 @@ Une balance ou un grand livre contient des données couvertes par le **secret pr
 
 - Seul le **modèle normal** est produit ; pas l'ETIC. Les **plans sectoriels** sont expliqués, pas produits.
 - Les fichiers **PDF** doivent d'abord être enregistrés en **.xlsx** ou **.csv**. Les anciens fichiers **.xls** sont lus si Excel, LibreOffice ou la bibliothèque `xlrd` est présent sur le poste.
-- Pour la liasse, l'identification de la société, les tableaux hors balance et l'export XML restent à faire dans le classeur.
+- Pour la liasse à remplir, l'identification de la société, les tableaux hors balance et l'export XML restent à faire dans le classeur. Une liasse en PDF n'est pas encore lue.
 - Les PDF du dossier (paie, juridique, tiers) sont classés, pas lus par le programme : Claude peut les lire à la demande.
 - Les secteurs autres que l'immobilier, l'agricole et les associations n'ont pas encore de règles propres : le cabinet peut les ajouter dans `data/secteurs.txt`.
 - Il ne remplace ni l'inventaire physique, ni les confirmations de tiers, ni l'examen des pièces.
@@ -378,6 +398,7 @@ python scripts/cgnc.py audit  --gl "grand_livre.xlsx" --gl-n1 "grand_livre_n-1.x
 python scripts/cgnc.py liasse --balance "balance.xlsx" --balance-n1 "balance_n-1.xlsx" --modele "Liasse.xlsm" --sortie "liasse_remplie.xlsm"
 python scripts/cgnc.py compte 3421 61462
 python scripts/cgnc.py audit  --gl "gl.xlsx" --releve "releve.csv" --declarations-tva "tva.xlsx" --suivi "revue_precedente.xlsx" --note "note.docx" --demandes "demande.xlsx" --sortie "revue.xlsx"
+python scripts/cgnc.py audit  --gl "gl.xlsx" --liasse "liasse_2025.xlsm" --liasse "liasse_2024.xlsm" --forme SARL --sortie "revue.xlsx"
 python scripts/cgnc.py tendance --balance "bal_2023.xlsx" --balance "bal_2024.xlsx" --balance "bal_2025.xlsx" --exercices 2023,2024,2025 --sortie "evolution.xlsx"
 python scripts/cgnc.py dossier creer "CHEMIN" --societe "NOM" --exercice 2025
 python scripts/cgnc.py dossier etat "CHEMIN"

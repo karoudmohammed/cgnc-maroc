@@ -187,7 +187,7 @@ def _sommaire(wb: Workbook, titre: str, societe: str, exercice: str, chiffres: l
 # ====================================================================== ÉTATS DE SYNTHÈSE
 def ecrire_etats(chemin: str, societe: str, exercice: str, e: dict, e_prec: dict | None, cpc_prec: bool,
                  es: dict, es_prec: dict | None, tf: dict | None, controles: list[tuple], bal, notes: list[str],
-                 bal_n1=None) -> None:
+                 bal_n1=None, ratios: dict | None = None) -> None:
     wb = Workbook()
     wb.remove(wb.active)
     sous = f"{societe} — exercice {exercice} — modèle normal du CGNC — montants en dirhams"
@@ -374,17 +374,11 @@ def ecrire_etats(chemin: str, societe: str, exercice: str, e: dict, e_prec: dict
     for lib, a, b, st in AN.lignes_esg(es, es_prec if cpc_prec else None, s["CA"], sp["CA"] if sp else None):
         rv(lib, a, b, st, 0 if st else 2)
     f.vide()
-    f.section("RATIOS")
-    r, r1 = AN.ratios(e, es, bal), (AN.ratios(e_prec, es_prec, bal_n1) if (e_prec and cpc_prec and es_prec) else None)
-    fmt = {"%": PCT, "DH": NUM, "x": FOIS, "j": JOURS}
-    for lib, k, unite in AN.LIB_RATIOS:
-        a = r[k]
-        b = r1[k] if r1 else (AN.ratios(e_prec, es, bal)[k] if (e_prec and unite == "DH") else None)
-        v = None if a is None or b is None else a - b
-        f.ligne([lib, a, b, v, None, "", ""], retrait=2, formats={1: fmt[unite], 2: fmt[unite], 3: fmt[unite]})
-    f.note("Ratios de la colonne précédente calculés seulement si la balance N-1 est fournie (sauf fonds de roulement, "
-           "besoin de financement et trésorerie, tirés du bilan d'ouverture). Les délais sont calculés sur 360 jours, hors taxe.")
+    f.note("Les ratios, avec les comptes qui les fondent et leur lecture, sont dans l'onglet « Ratios ».")
     f.fin()
+    if ratios:
+        from . import ratios as RA
+        RA.feuille(wb, sous, ratios)
 
     f = Feuille(wb, "Variations par compte", "Revue analytique — variations par compte", sous,
                 ["Compte", "Intitulé", "Solde exercice (débit +)", "Solde exercice précédent (débit +)", "Variation",
@@ -473,7 +467,9 @@ def ecrire_etats(chemin: str, societe: str, exercice: str, e: dict, e_prec: dict
                 ("ESG", "Soldes de gestion et capacité d'autofinancement.")]
     if tf:
         feuilles.append(("Tableau de financement", "Synthèse des masses du bilan, emplois et ressources de l'exercice."))
-    feuilles += [("Revue analytique", "Variations N / N-1 des postes du bilan et du CPC, des soldes de gestion et des ratios."),
+    feuilles += [("Revue analytique", "Variations N / N-1 des postes du bilan et du CPC et des soldes de gestion."),
+                 ("Ratios", "Structure, liquidité, rotations, rentabilité et fiscalité, exercice et exercice précédent, avec "
+                            "les comptes retenus et la lecture de chaque ratio."),
                  ("Variations par compte", "Variation de chaque compte entre les deux exercices, avec filtre sur le signal."),
                  ("Contrôles", "Concordances entre les états (actif = passif, résultat du bilan = résultat du CPC, etc.)."),
                  ("Affectation des comptes", "Pour chaque compte, la ligne et la colonne des états où il est repris."),
@@ -499,7 +495,8 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
                  journaux: dict | None, fiscaux: list[dict] | None = None, ctl_fiscaux: list[dict] | None = None,
                  echeances: list[tuple] | None = None, bal=None, bal_n1=None, profil_gl: dict | None = None,
                  anomalies_gl: dict | None = None, trace: dict | None = None, revue: dict | None = None,
-                 suivi: dict | None = None, notes_secteur: list[str] | None = None, limites: list[str] | None = None) -> dict:
+                 suivi: dict | None = None, notes_secteur: list[str] | None = None, limites: list[str] | None = None,
+                 liasse: dict | None = None, ratios: dict | None = None) -> dict:
     """Classeur de revue. Rend la liste unifiée des points et le total des écritures proposées (pour la note de synthèse)."""
     from . import classeur as K
     wb = Workbook()
@@ -510,6 +507,12 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
     if anomalies_gl is not None:
         K.feuille_inhabituelles(wb, sous, anomalies_gl, liens)
         K.feuille_statistiques(wb, sous, profil_gl, anomalies_gl, liens)
+    for extra in (liasse, ratios):
+        if extra:
+            revue = dict(revue or {})
+            revue["constats"] = list(revue.get("constats", [])) + extra["constats"]
+            revue["demandes"] = list(revue.get("demandes", [])) + [d for d in extra["demandes"] if not any(
+                d["piece"] == x["piece"] for x in revue.get("demandes", []))]
     pts = K.points_unifies(constats, anomalies_gl, ctl_fiscaux, revue, liens)
     demandes = (revue or {}).get("demandes", [])
     props = (revue or {}).get("propositions", [])
@@ -524,6 +527,9 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
         K.feuille_agee(wb, sous, revue.get("balance_agee", []))
         K.feuille_liees(wb, sous, revue.get("parties_liees"))
         K.feuille_immos(wb, sous, revue.get("immobilisations", []))
+    K.feuille_liasse(wb, sous, liasse)
+    from . import ratios as RA
+    RA.feuille(wb, sous, ratios)
 
     niv = {"élevé": 0, "moyen": 1, "faible": 2}
     f = Feuille(wb, "Comptes sensibles", "Comptes sensibles par nature", sous,
@@ -629,7 +635,7 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
                        chiffres_cles, notes_secteur or [], lim, K.PLAN, suivi["points"])
     K.ordonner(wb)
     wb.save(chemin)
-    return {"points": pts, "total_propositions": total_prop, "chiffres_cles": chiffres_cles}
+    return {"points": pts, "total_propositions": total_prop, "chiffres_cles": chiffres_cles, "demandes": demandes}
 
 
 # ------------------------------------------------------------------ grand livre : statistiques et anomalies

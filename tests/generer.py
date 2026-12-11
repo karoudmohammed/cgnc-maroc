@@ -126,3 +126,86 @@ def generer(out, graine=7):
 
 if __name__ == "__main__":
     print(len(generer(sys.argv[1])), "lignes")
+
+
+def generer_liasse(chemin, balance_csv, annee=2025):
+    """Liasse fiscale réduite au format DGI (feuilles Identification, Actif, Passif, CPC, T3, T13, T14), remplie
+    depuis la balance synthétique. Défauts plantés : aucune réintégration au tableau 3, associés qui changent de titres,
+    dividendes sans dotation à la réserve légale, loyers comptabilisés sans tableau 19."""
+    import datetime as _dt
+    import os as _os
+    import sys as _sys
+    _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "scripts"))
+    from openpyxl import Workbook
+    from cgnc_lib import etats as E
+    from cgnc_lib import lecture as LE
+    from cgnc_lib import liasse_lecture as LL
+    bal = LE.lire_balance(balance_csv)
+    e = E.calculer(bal)
+    m = e["masses"]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Identification"
+    ws.append([None] * 4 + ["Raison sociale", "TEST SARL"])
+    ws.append([None] * 4 + ["Identifiant fiscal", "40123456"])
+    ws.append([None] * 4 + ["ICE", "001234567000089"])
+    ws.append([None] * 4 + ["Exercice du", _dt.date(annee, 1, 1), "Au", _dt.date(annee, 12, 31)])
+    a = wb.create_sheet("Actif")
+    vus = set()
+    for code, mot in LL.ACTIF_LIGNES:
+        if code in vus:
+            continue
+        vus.add(code)
+        x = e["actif"].get(code, {"brut": 0.0, "amort": 0.0})
+        a.append([None, mot.capitalize(), x["brut"], x["amort"], x["brut"] - x["amort"], 0])
+    for lib_, k in (("TOTAL I (A+B+C+D+E)", "actif_immobilise"), ("TOTAL II (F+G+H+I)", "actif_circulant"),
+                    ("TOTAL III", "tresorerie_actif"), ("TOTAL GENERAL I+II+III", "total_actif")):
+        a.append([None, lib_, m[k], 0, m[k], 0])
+    p = wb.create_sheet("Passif")
+    vus = set()
+    for code, mot in LL.PASSIF_LIGNES:
+        if code in vus:
+            continue
+        vus.add(code)
+        v = e["passif"].get(code, 0.0)
+        p.append([None, mot.capitalize(), abs(v) if code == "1119" else v, 0])
+    for lib_, k in (("Total des capitaux propres (A)", "capitaux_propres"), ("TOTAL I (A+B+C+D+E)", "financement_permanent"),
+                    ("TOTAL II (F+G+H)", "passif_circulant"), ("TOTAL III", "tresorerie_passif"),
+                    ("TOTAL GENERAL I+II+III", "total_passif")):
+        p.append([None, lib_, m[k], 0])
+    c = wb.create_sheet("CPC")
+    vus = set()
+    for code, mot in LL.CPC_LIGNES:
+        if code in vus:
+            continue
+        vus.add(code)
+        v = e["soldes"]["CA"] if code == "CA" else E.cpc_total(e, code)
+        c.append([None, "* " + mot.capitalize(), v, 0, v, 0])
+    for k, lib_ in (("III", "III RESULTAT D'EXPLOITATION (I-II)"), ("VI", "VI RESULTAT FINANCIER (IV-V)"),
+                    ("VII", "VII RESULTAT COURANT (III+VI)"), ("X", "X RESULTAT NON COURANT (VIII-IX)"),
+                    ("XI", "XI RESULTAT AVANT IMPOTS (VII+X)"), ("XII", "XII IMPOTS SUR LES RESULTATS")):
+        c.append([None, lib_, e["soldes"][k], 0, e["soldes"][k], 0])
+    rn = e["soldes"]["XIII"]
+    c.append([None, "RESULTAT NET (XI-XII)", rn, 0, rn, 0])
+    t3 = wb.create_sheet("T3")
+    for row in (["Bénéfice net", max(rn, 0), None], ["Perte nette", None, max(-rn, 0)], ["Réintégrations fiscales"],
+                ["Courantes"], ["Non courantes"], ["Déductions fiscales"], ["Courantes"], ["Non courantes"],
+                ["Total", max(rn, 0), max(-rn, 0)], ["Bénéfice brut", max(rn, 0), None], ["Déficit brut", None, max(-rn, 0)],
+                ["Bénéfice net fiscal", max(rn, 0), None]):
+        t3.append(row)
+    t13 = wb.create_sheet("T13")
+    capital = -bal.somme(("1111",))
+    t13.append([None] * 5 + ["Montant du capital:", capital])
+    t13.append(["(1)", "(2)", "(3)", "(4)", "(5)", "(6)", "(7)", "(8)", "(9)", "(10)", "(11)", "(12)"])
+    t13.append([None, "ALPHA HOLDING", "1234567", None, None, "Casablanca", 3000, 2000, 100, 200000, 200000, 200000])
+    t13.append(["Ahmed TEST", None, None, "BE123456", None, "Rabat", 2000, 4000, 100, 400000, 400000, 400000])
+    t13.append(["(1) Quand le nombre des associés est important…"])
+    t14 = wb.create_sheet("T14")
+    for o, vo, af, va in (("Report à nouveau", 0, "Réserve légale", 0), ("Résultats nets en instance d'affectation", 0,
+                          "Autres réserves", 0), ("Résultat net de l'exercice", 80000, "Tantièmes", 0),
+                          ("Prélèvements sur les réserves", 0, "Dividendes", 50000), ("Autres prélèvements", 0,
+                          "Autres affectations", 0), (None, None, "Report à nouveau", 30000),
+                          ("TOTAL A", 80000, "TOTAL B", 80000)):
+        t14.append([o, vo, af, va])
+    wb.save(chemin)
+    return chemin

@@ -14,7 +14,8 @@ from .plan import chiffres
 from .sortie import (BLANC, BLEU, BORD, FOND, GRAS, GRAVITE, LIEN, NOTE, NUM, PCT, POLICE, SOUS, TEXTE, TITRE, Feuille, _v)
 
 CYCLES = ["Tenue des comptes", "Écritures inhabituelles", "Statistiques des montants", "Trésorerie", "Clients et ventes", "Fournisseurs et achats", "Stocks", "Immobilisations",
-          "Paie", "TVA", "Impôts et taxes", "Capitaux propres", "Associés et parties liées", "Clôture", "Comparaison N-1", "Autres"]
+          "Paie", "TVA", "Impôts et taxes", "Capitaux propres", "Associés et parties liées", "Clôture", "Liasse fiscale", "Comparaison N-1",
+          "Autres"]
 STATUTS = ["À faire", "En cours", "Réglé", "Sans suite"]
 DECISIONS = ["Retenue", "Non retenue", "À discuter"]
 ORDRE = {"anomalie": 0, "attention": 1, "information": 2}
@@ -436,6 +437,95 @@ def feuille_immos(wb: Workbook, sous: str, lignes: list[dict]) -> None:
         f.ws[f"{c}{f.r - 1}"].number_format = NUM
 
 
+# ------------------------------------------------------------------ liasse fiscale
+def feuille_liasse(wb: Workbook, sous: str, res: dict | None) -> None:
+    if not res:
+        return
+    from .grand_livre import fr
+    f = Feuille(wb, "Liasse fiscale", "Liasse fiscale : rapprochement et lecture des tableaux", sous,
+                ["Tableau", "Ligne ou élément", "Liasse", "Comptabilité", "Écart", "Base de comparaison", "Lecture"],
+                [16, 46, 16, 16, 15, 34, 70], enroule=(1, 5, 6),
+                intro="Chaque tableau de la liasse est rapproché de la balance, puis lu pour ce qu'il dit des associés, de la "
+                      "distribution, des bailleurs, des prêteurs et des sociétés détenues. Un écart en rouge est à expliquer "
+                      "avant le dépôt. Les constats correspondants figurent dans « Points à traiter ».")
+    i = res["identification"]
+    f.section("Identification")
+    periode = (f"du {i['du']:%d/%m/%Y} au {i['au']:%d/%m/%Y}" if hasattr(i.get("du"), "strftime") and hasattr(i.get("au"), "strftime")
+               else "")
+    for lib, v in (("Raison sociale", i.get("raison_sociale")), ("Identifiant fiscal", i.get("if")), ("ICE", i.get("ice")),
+                   ("Registre du commerce", i.get("rc")), ("Exercice", periode),
+                   ("Forme juridique retenue", res.get("forme") or "non déterminée"),
+                   ("Liasse lue", res["fichier"]), ("Liasse de l'exercice précédent", res.get("fichier_n1") or "non fournie")):
+        f.ligne(["", lib, None, None, None, None, v or ""])
+    for n in res.get("notes") or []:
+        f.note(n)
+
+    f.section("Rapprochement avec la comptabilité")
+    groupe = None
+    for x in res["rapprochements"]:
+        if x["tableau"] != groupe:
+            groupe = x["tableau"]
+        rouge = abs(x["ecart"]) > 1.5
+        f.ligne([x["tableau"], x["ligne"], _v(x["liasse"]), _v(x["compta"]), _v(x["ecart"]), x["base"], ""],
+                fonds={4: "rouge" if rouge else "vert"})
+
+    sec = res["sections"]
+    t3 = [x for x in sec["t3"] if (x["attendu"] or 0) or (x["porte"] or 0) or x["attendu"] is None]
+    if t3:
+        f.section("Passage du résultat comptable au résultat fiscal (tableau 3)")
+        f.ligne(["Articles", "Règle", "Porté à la liasse", "Attendu", "Écart", "", "Lecture"], style="rubrique")
+        for x in t3:
+            manque = x["attendu"] is not None and x["ecart"] is not None and x["ecart"] < -1.5
+            f.ligne([x["articles"], x["regle"], _v(x["porte"]), _v(x["attendu"]), _v(x["ecart"]), "", x["lecture"]],
+                    fonds={4: "rouge" if manque else None})
+    if sec["associes"]:
+        f.section("Associés (tableau 13)")
+        f.ligne(["Part du capital", "Associé", "Titres au début", "Titres à la fin", "", "Type", "Conséquence"], style="rubrique")
+        for x in sec["associes"]:
+            consequence = {"sm": "Dividendes exonérés de retenue sur attestation de propriété des titres (art. 6-I-C-1°)",
+                           "se": "Non-résident : retenue sur dividendes et intérêts, sous réserve de la convention fiscale",
+                           "pe": "Personne physique non résidente : retenue sur dividendes, sous réserve de la convention fiscale",
+                           "pp": "Personne physique : retenue libératoire sur dividendes et sur intérêts des comptes courants"}.get(
+                x["code"], "Type à identifier pour déterminer la retenue")
+            f.ligne([x["part"], x["nom"], x["titres_n1"], x["titres_n"], None, x["type"], consequence],
+                    formats={0: PCT, 2: "#,##0", 3: "#,##0"})
+    if sec["dividendes"]:
+        f.section("Dividendes distribués et retenue à la source (tableau 14)")
+        f.ligne(["Taux", "Associé", "Dividende", "Retenue", "", "Type", "Régime"], style="rubrique")
+        for x in sec["dividendes"]:
+            f.ligne([x["taux"], x["nom"], _v(x["dividende"]), _v(x["retenue"]), None, x["type"], x["regime"]],
+                    formats={0: PCT})
+    if sec["bailleurs"]:
+        f.section("Locations et retenue à la source sur les loyers (tableau 19)")
+        f.ligne(["Taux", "Bailleur", "Loyer annuel", "Retenue", "", "Bien loué", "Régime"], style="rubrique")
+        for x in sec["bailleurs"]:
+            f.ligne([x["taux"], x["nom"] + (" (associé)" if x["lie"] else ""), _v(x["annuel"]), _v(x["retenue"]), None,
+                     f"{x['bien']} — {x['type']}", x["regime"]], formats={0: PCT}, fonds={1: "orange" if x["lie"] else None})
+    if sec["prets"]:
+        f.section("Prêts et comptes courants rémunérés (tableau 18)")
+        f.ligne(["Prêteur", "Nom", "Montant prêté", "Intérêts de l'exercice", "Retenue de 20 %", "Type", "Taux"], style="rubrique")
+        for x in sec["prets"]:
+            t = x["taux"] or 0
+            f.ligne([x["zone"], x["nom"], _v(x["montant"]), _v(x["interets"]), _v(x["retenue"]), x["type"],
+                     (t if t < 1 else t / 100) or None], formats={6: PCT})
+    if sec["participations"]:
+        f.section("Sociétés détenues (tableau 11)")
+        f.ligne(["Part détenue", "Société", "Valeur nette", "Quote-part de la situation nette", "Produits inscrits",
+                 "Comptes où elle apparaît", "Lecture"], style="rubrique")
+        for x in sec["participations"]:
+            deprec = x["quote_part"] is not None and x["vnc"] > (x["quote_part"] or 0) + 1.5
+            lecture = ("Partie liée" + (", sans identifiant fiscal marocain : prix de transfert à justifier" if x["etrangere"] else "")
+                       + ("; valeur nette supérieure à la quote-part de situation nette" if deprec else ""))
+            f.ligne([x["part"] or None, x["nom"], _v(x["vnc"]), _v(x["quote_part"]),
+                     _v(x["produits"]) if isinstance(x["produits"], (int, float)) else None, x["comptes"], lecture],
+                    formats={0: PCT}, fonds={3: "orange" if deprec else None})
+    if sec["methodes"]:
+        f.section("Méthodes, changements et dérogations déclarés (C6, A2, T220)")
+        for x in sec["methodes"]:
+            f.ligne([x["tableau"], x["texte"], None, None, None, "", ""])
+    f.fin()
+
+
 # ------------------------------------------------------------------ synthèse
 def feuille_synthese(wb: Workbook, societe: str, exercice: str, periode: str, pts: list[dict], demandes: list[dict],
                      total_prop: float, nb_prop: int, chiffres_cles: list[tuple], notes_secteur: list[str],
@@ -457,7 +547,7 @@ def feuille_synthese(wb: Workbook, societe: str, exercice: str, periode: str, pt
     cible = {"Écritures inhabituelles": "Écritures inhabituelles", "Statistiques des montants": "Statistiques des montants",
              "Trésorerie": "Banque", "TVA": "TVA", "Paie": "Paie", "Clients et ventes": "Clients et fournisseurs",
              "Fournisseurs et achats": "Clients et fournisseurs", "Immobilisations": "Immobilisations",
-             "Associés et parties liées": "Parties liées"}
+             "Associés et parties liées": "Parties liées", "Liasse fiscale": "Liasse fiscale"}
     debut = r
     for cyc in CYCLES:
         ps = [p for p in pts if p["cycle"] == cyc]
@@ -566,7 +656,10 @@ PLAN = [("Travail de revue", [("Points à traiter", "Tous les points relevés, a
                                 ("Paie", "Salaires, charges sociales, IR retenu et versements, mois par mois"),
                                 ("Clients et fournisseurs", "Ancienneté des soldes"),
                                 ("Parties liées", "Opérations avec les associés et dirigeants"),
-                                ("Immobilisations", "Mouvements des immobilisations et des amortissements")]),
+                                ("Immobilisations", "Mouvements des immobilisations et des amortissements"),
+                                ("Ratios", "Structure, liquidité, rotations, rentabilité et fiscalité, sur deux exercices"),
+                                ("Liasse fiscale", "Liasse rapprochée de la comptabilité, passage au résultat fiscal, associés, "
+                                                   "bailleurs, prêteurs et sociétés détenues")]),
         ("Détail", [("Comptes sensibles", "Comptes à risque par leur nature, quel que soit le montant"),
                     ("Fiscal et juridique par compte", "Impôt ou règle de droit en jeu pour chaque compte concerné"),
                     ("Échéancier fiscal", "Déclarations et versements liés à l'exercice"),
