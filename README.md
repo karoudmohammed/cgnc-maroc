@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/icon.png" width="128" alt=""></p>
+<p align="center"><img src="assets/banniere.png" alt="maroc-revue-comptable : une balance en entrée ; états CGNC, audit, risques fiscaux et juridiques en sortie. Installation en 3 étapes."></p>
 
 <h1 align="center">maroc-revue-comptable</h1>
 
