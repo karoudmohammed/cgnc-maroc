@@ -283,3 +283,9 @@ python scripts/cgnc.py compte 3421 61462
 | `.claude-plugin/` | Manifeste du plugin et de la marketplace |
 
 </details>
+
+---
+
+## Licence
+
+Code publié sous licence [MIT](LICENSE) : libre d'utilisation, de modification et de diffusion, sans aucune garantie. L'avertissement en tête de ce document s'applique.
