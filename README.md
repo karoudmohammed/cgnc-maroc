@@ -1,5 +1,13 @@
 <p align="center"><img src="assets/banniere.png" alt="maroc-revue-comptable : une balance en entrée ; états CGNC, audit, risques fiscaux et juridiques en sortie. Installation en 3 étapes."></p>
 
+**Installer en une ligne** : ouvrez un terminal, collez cette commande (bouton copier à droite du bloc) et appuyez sur Entrée.
+
+```
+claude plugin install maroc-revue-comptable --marketplace karoudmohammed/maroc-revue-comptable
+```
+
+Puis tapez `claude` et donnez votre balance. Détails et autres façons d'installer : [Installer le plugin](#installer-le-plugin-dans-claude-recommandé).
+
 <h1 align="center">maroc-revue-comptable</h1>
 
 <p align="center"><b>La revue comptable, fiscale et juridique des sociétés marocaines, à partir d'une simple balance.</b></p>
@@ -165,19 +173,27 @@ Le plugin travaille avec le connecteur **Houjja**, la bibliothèque des textes m
 
 ## Installer le plugin dans Claude (recommandé)
 
-1. Ouvrez **Claude Code** : dans l'application Claude de bureau, onglet *Code*, ou dans un terminal.
-2. Tapez :
-   ```
-   /plugin install maroc-revue-comptable --marketplace karoudmohammed/maroc-revue-comptable
-   ```
-   Sur une version plus ancienne de Claude Code, tapez plutôt ces deux lignes :
-   ```
-   /plugin marketplace add karoudmohammed/maroc-revue-comptable
-   /plugin install maroc-revue-comptable@maroc-revue-comptable
-   ```
-3. C'est tout. Pour recevoir les nouvelles versions : `/plugin update maroc-revue-comptable`.
+Il faut d'abord avoir installé **Claude Code**. Il y a deux endroits où taper la commande, et elle ne s'écrit pas pareil :
 
-Vous aviez installé l'ancienne version `cgnc-maroc` ? Désinstallez-la d'abord : `/plugin uninstall cgnc-maroc`.
+**Dans un terminal** (PowerShell, Invite de commandes, Terminal sur Mac) : la commande commence par `claude`.
+```
+claude plugin install maroc-revue-comptable --marketplace karoudmohammed/maroc-revue-comptable
+```
+
+**Dans Claude Code déjà ouvert** (application Claude de bureau, onglet *Code*, ou après avoir tapé `claude` dans un terminal) : la commande commence par `/`.
+```
+/plugin install maroc-revue-comptable --marketplace karoudmohammed/maroc-revue-comptable
+```
+
+Sur une version plus ancienne de Claude Code, tapez plutôt ces deux lignes (dans un terminal) :
+```
+claude plugin marketplace add karoudmohammed/maroc-revue-comptable
+claude plugin install maroc-revue-comptable@maroc-revue-comptable
+```
+
+C'est tout. Pour recevoir les nouvelles versions : `claude plugin update maroc-revue-comptable` dans un terminal, ou `/plugin update maroc-revue-comptable` dans Claude Code.
+
+Vous aviez installé l'ancienne version `cgnc-maroc` ? Désinstallez-la d'abord : `claude plugin uninstall cgnc-maroc`.
 
 Tant que le dépôt est privé, il faut avoir été invité sur GitHub.
 
