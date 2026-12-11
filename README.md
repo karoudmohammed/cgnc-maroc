@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/banniere.png" alt="maroc-revue-comptable : une balance en entrée ; états CGNC, audit, risques fiscaux et juridiques en sortie. Installation en 3 étapes."></p>
+<p align="center"><img src="assets/banniere.png" alt="maroc-revue-comptable : un dossier client en entrée ; revue par cycle, points à traiter, note de synthèse, demande de pièces, états CGNC et liasse en sortie. Installation avec Claude ou avec un GPT personnalisé dans ChatGPT."></p>
 
 **Installer en une ligne** : ouvrez un terminal, collez cette commande (bouton copier à droite du bloc) et appuyez sur Entrée.
 
@@ -6,7 +6,7 @@
 claude plugin install maroc-revue-comptable --marketplace karoudmohammed/maroc-revue-comptable
 ```
 
-Puis tapez `claude` et donnez votre balance. Détails et autres façons d'installer : [Installer le plugin](#installer-le-plugin-dans-claude-recommandé).
+Puis tapez `claude`, créez un dossier vide pour le client et dites « Commence la revue dans ce dossier » (ou donnez simplement votre balance). Détails et autres façons d'installer : [Installer le plugin](#installer-le-plugin-dans-claude-recommandé). Sans Claude : [Utiliser avec ChatGPT](#utiliser-avec-chatgpt).
 
 <h1 align="center">maroc-revue-comptable</h1>
 
