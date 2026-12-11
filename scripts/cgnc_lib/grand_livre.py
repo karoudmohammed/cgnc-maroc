@@ -1,0 +1,860 @@
+"""Statistiques et détection d'anomalies sur le grand livre.
+
+Profil : volumes, saisonnalité, journaux, concentration des tiers, écritures manuelles, fin d'exercice,
+structure des écritures, loi de Benford.
+
+Anomalies, en cinq groupes :
+  A  intégrité des écritures (équilibre, numérotation, dates, libellés) ;
+  B  écritures inhabituelles (contreparties hors fonctionnement CGNC, paires suspectes, journaux,
+     montants ronds, doublons, extournes, montants juste sous un seuil, cohérence des cycles) ;
+  C  statistiques sur les montants (Benford, valeurs extrêmes, ruptures mensuelles) ;
+  D  séparation des exercices ;
+  E  tiers (clients et fournisseurs).
+
+Chaque anomalie porte les trois angles du triple contrôle (comptable, fiscal, juridique). Le score
+d'une écriture tient d'abord à la gravité et à la nature des comptes touchés ; le montant ne sert
+qu'à départager. Aucun test n'écarte une écriture parce que son montant est faible.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import math
+import os
+import re
+from collections import Counter, defaultdict
+from statistics import median
+
+from .lecture import TOL, GrandLivre, norm
+from .plan import _DATA, chiffres
+
+GRAVITES = {"anomalie": 3, "attention": 2, "information": 1}
+NOMS_GROUPES = {"A": "Intégrité des écritures", "B": "Écritures inhabituelles", "C": "Statistiques sur les montants",
+                "D": "Séparation des exercices", "E": "Tiers"}
+MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+# Jours fériés civils fixes au Maroc (les fêtes religieuses, qui suivent le calendrier lunaire, ne sont pas incluses).
+FERIES = {(1, 1): "Nouvel an", (1, 11): "Manifeste de l'indépendance", (5, 1): "Fête du travail",
+          (7, 30): "Fête du trône", (8, 14): "Oued Eddahab", (8, 20): "Révolution du roi et du peuple",
+          (8, 21): "Fête de la jeunesse", (11, 6): "Marche verte", (11, 18): "Fête de l'indépendance"}
+FERIES_DEPUIS = {(1, 14): (2024, "Nouvel an amazigh")}
+GENERIQUES = re.compile(r"^(divers|div|diverses?|regul\w*|ajust\w*|correction|corr|od|o d|ecart\w*|annul\w*|extourne|"
+                        r"a affecter|attente|en attente|xxx+|x|\.+|-+|\?+|test|provisoire|reprise)$")
+SEUIL_ESPECES = 5000.0      # CGI art. 11-II : par jour et par fournisseur
+SEUIL_ENCAISSEMENT = 20000.0  # CGI art. 193
+
+
+# ------------------------------------------------------------------ référentiels
+def _prefixes(champ: str) -> tuple[list[str], list[str]]:
+    inc, exc = [], []
+    for p in (x.strip() for x in champ.split(",")):
+        if p.startswith("!"):
+            exc.append(p[1:])
+        elif p:
+            inc.append(p)
+    return inc, exc
+
+
+def _correspond(n: str, inc: list[str], exc: list[str]) -> bool:
+    return any(n.startswith(p) for p in inc) and not any(n.startswith(p) for p in exc)
+
+
+def charger_comportements() -> list[dict]:
+    regles = []
+    with open(os.path.join(_DATA, "comportement_comptes.txt"), encoding="utf-8") as f:
+        for i, ligne in enumerate(f, 1):
+            ligne = ligne.strip()
+            if not ligne or ligne.startswith("#"):
+                continue
+            p = [x.strip() for x in ligne.split("|")]
+            if len(p) != 6 or p[1] not in ("D", "C"):
+                raise ValueError(f"comportement_comptes.txt, ligne {i} : 6 champs attendus, sens D ou C")
+            inc, exc = _prefixes(p[2])
+            for pref in (x.strip() for x in p[0].split(",")):
+                regles.append({"prefixe": pref, "sens": p[1], "attendues": inc, "exclues": exc,
+                               "fonctionnement": p[3], "si_autre": p[4], "source": p[5]})
+    return regles
+
+
+def charger_paires() -> list[dict]:
+    regles = []
+    with open(os.path.join(_DATA, "paires_suspectes.txt"), encoding="utf-8") as f:
+        for i, ligne in enumerate(f, 1):
+            ligne = ligne.strip()
+            if not ligne or ligne.startswith("#"):
+                continue
+            p = [x.strip() for x in ligne.split("|")]
+            if len(p) != 8 or p[2] not in GRAVITES:
+                raise ValueError(f"paires_suspectes.txt, ligne {i} : 8 champs attendus et une gravité connue")
+            regles.append({"debit": _prefixes(p[0]), "credit": _prefixes(p[1]), "gravite": p[2], "titre": p[3],
+                           "comptable": p[4], "fiscal": p[5], "juridique": p[6], "diligence": p[7]})
+    return regles
+
+
+def _niveaux_nature() -> list[tuple[str, str]]:
+    from .audit import charger_risques
+    out = []
+    for r in charger_risques():
+        for p in r["prefixes"]:
+            out.append((p, r["niveau"]))
+    return sorted(out, key=lambda x: -len(x[0]))
+
+
+# ------------------------------------------------------------------ outils
+def fr(x: float) -> str:
+    return f"{x:,.2f}".replace(",", " ").replace(".", ",")
+
+
+def annee_exercice(gl: GrandLivre, exercice: str = "") -> int | None:
+    m = re.search(r"(19|20)\d{2}", exercice or "")
+    if m:
+        return int(m.group(0))
+    ans = Counter(l.date.year for l in gl.lignes if l.date)
+    return ans.most_common(1)[0][0] if ans else None
+
+
+class Ecriture:
+    __slots__ = ("cle", "journal", "piece", "date", "lignes", "debits", "credits", "libelle", "montant", "role")
+
+    def __init__(self, cle, lignes, role):
+        self.cle, self.lignes, self.role = cle, lignes, role
+        self.journal, self.piece = lignes[0].journal, lignes[0].piece
+        self.date = min((l.date for l in lignes if l.date), default=None)
+        self.debits = [l for l in lignes if l.debit > TOL]
+        self.credits = [l for l in lignes if l.credit > TOL]
+        libs = Counter(l.libelle.strip() for l in lignes if l.libelle.strip())
+        self.libelle = libs.most_common(1)[0][0] if libs else ""
+        self.montant = round(sum(l.debit for l in lignes), 2)
+
+    @property
+    def ref(self) -> str:
+        return f"{self.journal or '?'} {self.piece or '(sans n°)'} du {self.date or '?'}"
+
+
+def _ecritures(gl: GrandLivre) -> tuple[list[Ecriture], str]:
+    """Regroupe les lignes en écritures. Retourne (écritures, mode de regroupement)."""
+    an = gl.a_nouveaux()
+    avec_piece = sum(1 for l in gl.lignes if l.piece) / max(len(gl.lignes), 1) >= 0.8
+    groupes = defaultdict(list)
+    for l in gl.lignes:
+        if l.journal in an:
+            continue
+        cle = (l.journal, l.piece, l.date) if avec_piece else (l.journal, l.date, norm(l.libelle))
+        groupes[cle].append(l)
+    mode = "pièce" if avec_piece else "journal, date et libellé (pas de numéro de pièce)"
+    # écritures non équilibrées par date : tenter le regroupement par (journal, pièce) seul
+    out = [Ecriture(k, ls, gl.journaux.get(ls[0].journal, {}).get("role", "")) for k, ls in groupes.items()]
+    return out, mode
+
+
+def _tiers(numero: str) -> bool:
+    """Compte auxiliaire client ou fournisseur : 342 ou 441 suivi d'un code propre à l'entreprise."""
+    n = chiffres(numero)
+    return n.startswith(("342", "441")) and (len(str(numero)) > 6 or not str(numero).isdigit())
+
+
+# ------------------------------------------------------------------ profil
+def profil(gl: GrandLivre, exercice: str = "") -> dict:
+    an = gl.a_nouveaux()
+    lignes = [l for l in gl.lignes if l.journal not in an]
+    ecr, mode = _ecritures(gl)
+    annee = annee_exercice(gl, exercice)
+    P: dict = {"annee": annee, "mode_ecritures": mode}
+    P["volume"] = {"lignes": len(lignes), "ecritures": len(ecr), "journaux": len({l.journal for l in lignes}),
+                   "comptes": len({l.compte for l in lignes}),
+                   "debit": round(sum(l.debit for l in lignes), 2),
+                   "du": min((l.date for l in lignes if l.date), default=None),
+                   "au": max((l.date for l in lignes if l.date), default=None),
+                   "lignes_a_nouveaux": len(gl.lignes) - len(lignes)}
+
+    def famille(l):
+        n = chiffres(l.compte)
+        if n.startswith(("711", "712")):
+            return "ventes", l.credit - l.debit
+        if n.startswith(("611", "612")) and not n.startswith(("6114", "6124")):
+            return "achats", l.debit - l.credit
+        if n.startswith(("613", "614")):
+            return "externes", l.debit - l.credit
+        if n.startswith("617"):
+            return "personnel", l.debit - l.credit
+        return None, 0.0
+
+    mois = defaultdict(lambda: defaultdict(float))
+    od_roles = {j for j, p in gl.journaux.items() if p["role"] == "operations_diverses"}
+    for l in lignes:
+        if not l.date:
+            continue
+        k = (l.date.year, l.date.month)
+        mois[k]["lignes"] += 1
+        mois[k]["debit"] += l.debit
+        f, v = famille(l)
+        if f:
+            mois[k][f] += v
+        if l.journal in od_roles:
+            mois[k]["od"] += l.debit
+        n = chiffres(l.compte)
+        if n.startswith("516"):
+            mois[k]["caisse_sorties"] += l.credit
+    P["mois"] = [{"mois": f"{MOIS[m - 1]} {y}", "cle": (y, m), **{k: round(v, 2) for k, v in d.items()}}
+                 for (y, m), d in sorted(mois.items())]
+
+    # concentration des tiers
+    conc = {}
+    for lib, pref, cote in (("clients", "342", "debit"), ("fournisseurs", "441", "credit")):
+        par = defaultdict(float)
+        for l in lignes:
+            if _tiers(l.compte) and chiffres(l.compte).startswith(pref):
+                par[l.compte] += getattr(l, cote)
+        tot = sum(par.values())
+        top = sorted(par.items(), key=lambda x: -x[1])[:10]
+        conc[lib] = {"nombre": len(par), "total": round(tot, 2),
+                     "top": [(c, gl.libelles.get(c, ""), round(v, 2), v / tot if tot else 0) for c, v in top],
+                     "part_top10": sum(v for _, v in top) / tot if tot else 0}
+    P["tiers"] = conc
+
+    # écritures manuelles et fin d'exercice
+    tot_d = sum(l.debit for l in lignes) or 1
+    od_d = sum(l.debit for l in lignes if l.journal in od_roles)
+    P["od"] = {"journaux": sorted(od_roles), "part_montant": od_d / tot_d,
+               "part_lignes": sum(1 for l in lignes if l.journal in od_roles) / max(len(lignes), 1)}
+    if annee:
+        fin = dt.date(annee, 12, 31)
+        der = [l for l in lignes if l.date and dt.date(annee, 12, 27) <= l.date <= fin]
+        apres = [l for l in lignes if l.date and l.date > fin]
+        P["fin_exercice"] = {"lignes_5_derniers_jours": len(der), "part_montant_5_derniers_jours": sum(l.debit for l in der) / tot_d,
+                             "lignes_apres_cloture": len(apres)}
+    # structure
+    tailles = [len(e.lignes) for e in ecr]
+    montants = [max(l.debit, l.credit) for l in lignes]
+    ronds = sum(1 for m in montants if m >= 1000 and abs(m - round(m, -3)) < 0.005)
+    P["structure"] = {"lignes_par_ecriture_moy": (sum(tailles) / len(tailles)) if tailles else 0,
+                      "lignes_par_ecriture_max": max(tailles, default=0),
+                      "taux_montants_ronds": ronds / max(sum(1 for m in montants if m >= 1000), 1),
+                      "sans_libelle": sum(1 for l in lignes if not l.libelle.strip()),
+                      "libelles_frequents": Counter(l.libelle.strip() for l in lignes if l.libelle.strip()).most_common(10)}
+    P["benford"] = benford([m for m in montants if m >= 10])
+    P["benford_journaux"] = {j: benford([max(l.debit, l.credit) for l in lignes if l.journal == j and max(l.debit, l.credit) >= 10])
+                             for j in sorted({l.journal for l in lignes})}
+    return P
+
+
+# ------------------------------------------------------------------ Benford
+def benford(montants: list[float]) -> dict:
+    n = len(montants)
+    out = {"n": n}
+    if n < 300:
+        out["conclusion"] = "Trop peu de montants (moins de 300) pour un test de Benford significatif"
+        return out
+    p1 = Counter(int(f"{m:.10e}"[0]) for m in montants)
+    p2 = Counter(int(f"{m:.10e}"[0] + f"{m:.10e}"[2]) for m in montants)
+    att1 = {d: math.log10(1 + 1 / d) for d in range(1, 10)}
+    att2 = {d: math.log10(1 + 1 / d) for d in range(10, 100)}
+    mad1 = sum(abs(p1[d] / n - att1[d]) for d in att1) / 9
+    mad2 = sum(abs(p2[d] / n - att2[d]) for d in att2) / 90
+
+    def z(obs, p):
+        return (abs(obs / n - p) - 1 / (2 * n)) / math.sqrt(p * (1 - p) / n)
+
+    def verdict(mad, seuils):
+        for s, lib in zip(seuils, ("conformité étroite", "conformité acceptable", "conformité marginale")):
+            if mad <= s:
+                return lib
+        return "non-conformité"
+    out.update({"premier": [(d, p1[d] / n, att1[d], z(p1[d], att1[d])) for d in range(1, 10)],
+                "mad1": mad1, "verdict1": verdict(mad1, (0.006, 0.012, 0.015)),
+                "mad2": mad2, "verdict2": verdict(mad2, (0.0012, 0.0018, 0.0022)),
+                "pics2": sorted([(d, p2[d], p2[d] / n, att2[d], z(p2[d], att2[d])) for d in att2
+                                 if p2[d] / n > att2[d] and z(p2[d], att2[d]) > 3], key=lambda x: -x[4])[:8]})
+    out["conclusion"] = (f"Premier chiffre : {out['verdict1']} (écart moyen {mad1:.4f}) ; deux premiers chiffres : "
+                         f"{out['verdict2']} (écart moyen {mad2:.4f})")
+    return out
+
+
+# ------------------------------------------------------------------ anomalies
+def anomalies(gl: GrandLivre, bal=None, exercice: str = "") -> dict:
+    """Retourne {'tests': [...], 'ecritures': [...], 'mode': str}."""
+    an = gl.a_nouveaux()
+    lignes = [l for l in gl.lignes if l.journal not in an]
+    ecr, mode = _ecritures(gl)
+    annee = annee_exercice(gl, exercice)
+    tests: list[dict] = []
+    occ: dict = defaultdict(list)          # clé d'écriture -> [(ref test, détail)]
+    par_cle = {e.cle: e for e in ecr}
+    nature = _niveaux_nature()
+
+    def test(ref, groupe, gravite, titre, constat, comptable="", fiscal="", juridique="", diligence="",
+             cas=None, montant=None, comptes=""):
+        """cas : liste de (écriture ou None, détail, montant)."""
+        cas = cas or []
+        if montant is None and cas:
+            montant = round(sum(abs(c[2] or 0) for c in cas), 2)
+        tests.append({"ref": ref, "groupe": groupe, "gravite": gravite, "titre": titre, "constat": constat,
+                      "nombre": len(cas) if cas else None, "montant": montant, "comptes": comptes,
+                      "exemples": "; ".join(f"{c[0].ref if c[0] else ''} {c[1]}".strip() for c in cas[:8]),
+                      "comptable": comptable, "fiscal": fiscal, "juridique": juridique, "diligence": diligence})
+        for e, det, _ in cas:
+            if e is not None:
+                occ[e.cle].append((ref, gravite, titre, det))
+
+    # =============================================================== A intégrité
+    cas = [(e, f"écart {fr(sum(l.debit - l.credit for l in e.lignes))}", sum(l.debit - l.credit for l in e.lignes))
+           for e in ecr if abs(sum(l.debit - l.credit for l in e.lignes)) > TOL]
+    if cas:
+        test("A1", "A", "anomalie", "Écritures déséquilibrées",
+             f"{len(cas)} écriture(s) dont le débit diffère du crédit (regroupement par {mode})",
+             "La partie double impose l'égalité des débits et des crédits (CGNC, organisation de la comptabilité)", "",
+             "Comptabilité non probante si elle n'est pas régulière", "Rechercher les lignes manquantes", cas)
+
+    # numérotation
+    if any(l.piece for l in lignes):
+        trous, dups = [], []
+        for j in sorted({l.journal for l in lignes}):
+            seq = defaultdict(set)
+            dates = defaultdict(set)
+            for l in lignes:
+                if l.journal == j and l.piece:
+                    m = re.match(r"^(.*?)(\d+)$", l.piece.strip())
+                    if m:
+                        seq[m.group(1)].add(int(m.group(2)))
+                    dates[l.piece].add(l.date)
+            for pre, nums in seq.items():
+                if len(nums) < 10:
+                    continue
+                a, b = min(nums), max(nums)
+                manque = [x for x in range(a, b + 1) if x not in nums]
+                if manque and len(manque) <= 0.2 * (b - a + 1):
+                    plages, debut = [], manque[0]
+                    for x, y in zip(manque, manque[1:] + [None]):
+                        if y != x + 1:
+                            plages.append(f"{pre}{debut}" if debut == x else f"{pre}{debut} à {pre}{x}")
+                            if y is not None:
+                                debut = y
+                    trous.append((None, f"journal {j} : {len(manque)} numéro(s) manquant(s) ({', '.join(plages[:6])}"
+                                        f"{' …' if len(plages) > 6 else ''})", 0))
+            for p, ds in dates.items():
+                if len({d for d in ds if d}) > 1:
+                    dups.append((None, f"journal {j}, pièce {p} utilisée à {len(ds)} dates", 0))
+        if trous:
+            test("A2", "A", "attention", "Ruptures dans la numérotation des pièces",
+                 "Numéros de pièces manquants dans une séquence continue : écritures supprimées, ou numérotation propre au logiciel",
+                 "Chaque enregistrement doit renvoyer à une pièce justificative numérotée et classée (CGNC, organisation de la comptabilité)",
+                 "Une comptabilité incomplète peut être écartée lors d'un contrôle fiscal (CGI art. 213-I)", "",
+                 "Demander la liste des pièces annulées et l'explication des ruptures", trous, montant=None)
+        if dups:
+            test("A3", "A", "attention", "Même numéro de pièce à plusieurs dates",
+                 "Un numéro de pièce réutilisé empêche d'isoler les écritures", "Référence unique de la pièce exigée", "", "",
+                 "Vérifier la numérotation du logiciel", dups, montant=None)
+
+    # dates
+    if annee:
+        hors = [(e, f"daté du {e.date}", e.montant) for e in ecr if e.date and e.date.year != annee]
+        if hors:
+            test("A4", "A", "anomalie", "Écritures datées hors de l'exercice",
+                 f"{len(hors)} écriture(s) datée(s) hors de l'exercice {annee}",
+                 "Rattachement à l'exercice (principe de spécialisation des exercices, CGNC)",
+                 "Charge ou produit d'un autre exercice : rectification possible de cet exercice", "",
+                 "Vérifier la date de la pièce et l'exercice de rattachement", hors)
+    dim, fer = [], []
+    for e in ecr:
+        if not e.date or e.role in ("dotations",):
+            continue
+        k = (e.date.month, e.date.day)
+        nom = FERIES.get(k) or (FERIES_DEPUIS[k][1] if k in FERIES_DEPUIS and e.date.year >= FERIES_DEPUIS[k][0] else None)
+        if e.date.weekday() == 6:
+            dim.append((e, "dimanche", e.montant))
+        elif nom and not (k == (12, 31) or k == (1, 1) and e.role == "a_nouveau"):
+            fer.append((e, f"jour férié ({nom})", e.montant))
+    if dim or fer:
+        test("A5", "A", "information", "Écritures datées un dimanche ou un jour férié",
+             f"{len(dim)} écriture(s) un dimanche, {len(fer)} un jour férié civil (fêtes religieuses non vérifiées)",
+             "Une opération datée un jour non ouvré peut révéler une date reconstituée ou une saisie a posteriori", "", "",
+             "Comparer à la date de la pièce justificative", dim + fer)
+
+    # libellés
+    gen = [(e, f"« {e.libelle or '(vide)'} »", e.montant) for e in ecr
+           if (not e.libelle or GENERIQUES.match(norm(e.libelle).strip(" .-"))) and
+           any(chiffres(l.compte)[:1] in "12367" for l in e.lignes)]
+    if gen:
+        test("A6", "A", "attention", "Libellé absent ou générique",
+             f"{len(gen)} écriture(s) touchant des comptes de capitaux, d'immobilisations, de stocks ou de résultat avec un libellé vide ou vague",
+             "Chaque enregistrement doit permettre d'en connaître l'origine et le contenu (CGNC, organisation de la comptabilité)",
+             "Charge sans justification de nature : déductibilité contestable (CGI art. 11-I)", "",
+             "Obtenir la pièce et le motif de l'écriture", gen)
+
+    # =============================================================== B écritures inhabituelles
+    comp = charger_comportements()
+    paires = charger_paires()
+
+    def regle_pour(n, sens):
+        best = None
+        for r in comp:
+            if r["sens"] == sens and n.startswith(r["prefixe"]) and (best is None or len(r["prefixe"]) > len(best["prefixe"])):
+                best = r
+        return best
+
+    b1, b2 = defaultdict(list), defaultdict(list)
+    for e in ecr:
+        if len(e.lignes) > 60:   # écritures de centralisation : trop larges pour juger une paire
+            continue
+        deb = {chiffres(l.compte) for l in e.debits}
+        cre = {chiffres(l.compte) for l in e.credits}
+        # B2 paires suspectes (le référentiel du cabinet)
+        vues = set()
+        for i, r in enumerate(paires):
+            if any(_correspond(d, *r["debit"]) for d in deb) and any(_correspond(c, *r["credit"]) for c in cre):
+                b2[i].append((e, f"débit {', '.join(sorted(d for d in deb if _correspond(d, *r['debit'])))} / crédit "
+                                 f"{', '.join(sorted(c for c in cre if _correspond(c, *r['credit'])))}", e.montant))
+                vues.add(i)
+        # B1 contreparties hors fonctionnement CGNC (inutile si une paire suspecte explique déjà l'écriture)
+        if vues:
+            continue
+        for cote, autres, sens in ((e.debits, cre, "D"), (e.credits, deb, "C")):
+            for l in cote:
+                n = chiffres(l.compte)
+                r = regle_pour(n, sens)
+                if r is None or not autres:
+                    continue
+                if not any(_correspond(a, r["attendues"], r["exclues"]) for a in autres if a != n or len(autres) == 1):
+                    b1[(r["prefixe"], sens)].append((e, f"{n} {'débité' if sens == 'D' else 'crédité'} contre "
+                                                        f"{', '.join(sorted(autres))}", max(l.debit, l.credit)))
+    for i, cas in b2.items():
+        r = paires[i]
+        test("B1", "B", r["gravite"], r["titre"], f"{len(cas)} écriture(s)", r["comptable"], r["fiscal"], r["juridique"],
+             r["diligence"], cas)
+    for (pref, sens), cas in sorted(b1.items()):
+        r = regle_pour(pref, sens)
+        test("B2", "B", "attention", f"Contrepartie inhabituelle : {pref} {'débité' if sens == 'D' else 'crédité'}",
+             f"{len(cas)} ligne(s). Fonctionnement attendu : {r['fonctionnement']}",
+             f"{r['si_autre']} (source : {r['source']})", "Selon la contrepartie : vérifier la nature réelle de l'opération", "",
+             "Obtenir la pièce et vérifier l'imputation", cas)
+
+    # B3 journal sans rapport avec la nature de l'opération
+    roles = {p["role"] for p in gl.journaux.values()}
+    b3 = []
+    for e in ecr:
+        if e.role != "operations_diverses":
+            continue
+        for pref, role, lib in ((("711", "712"), "ventes", "ventes"), (("611", "612", "613", "614"), "achats", "achats"),
+                                (("617",), "paie", "paie")):
+            if role in roles and any(chiffres(l.compte).startswith(pref) and not chiffres(l.compte).startswith(("6114", "6124"))
+                                     for l in e.lignes):
+                b3.append((e, f"opération de {lib} saisie en opérations diverses alors qu'un journal de {lib} existe", e.montant))
+                break
+    if b3:
+        test("B3", "B", "attention", "Opérations saisies hors de leur journal",
+             f"{len(b3)} écriture(s) de ventes, d'achats ou de paie passées en opérations diverses",
+             "Les écritures manuelles d'opérations diverses échappent aux contrôles du circuit normal (facturation, achats, paie)",
+             "Chiffre d'affaires ou charges non rattachés à une facture du circuit : à justifier", "",
+             "Obtenir la pièce et l'auteur de l'écriture", b3)
+
+    # B4 montants ronds
+    par_cpt = defaultdict(list)
+    for l in lignes:
+        if chiffres(l.compte)[:1] in ("6", "7") and not chiffres(l.compte).startswith(("617", "6114", "6124", "619", "639", "659")):
+            par_cpt[l.compte].append(l)
+    ronds_cpt = []
+    for c, ls in par_cpt.items():
+        grands = [l for l in ls if max(l.debit, l.credit) >= 1000]
+        r = [l for l in grands if abs(max(l.debit, l.credit) - round(max(l.debit, l.credit), -3)) < 0.005]
+        if len(grands) >= 5 and len(r) / len(grands) >= 0.25:
+            ronds_cpt.append((None, f"{c} : {len(r)} montants ronds sur {len(grands)}", sum(max(l.debit, l.credit) for l in r)))
+    ronds_od = [(e, f"{fr(e.montant)}", e.montant) for e in ecr
+                if e.role == "operations_diverses" and e.montant >= 10000 and abs(e.montant - round(e.montant, -3)) < 0.005
+                and any(chiffres(l.compte)[:1] in ("6", "7") for l in e.lignes)]
+    if ronds_cpt or ronds_od:
+        test("B4", "B", "attention", "Montants ronds sur des comptes de résultat",
+             "Comptes de charges ou de produits portant une part élevée de montants ronds (multiples de 1 000), et "
+             "opérations diverses rondes d'au moins 10 000 touchant le résultat : estimations, forfaits ou écritures sans pièce",
+             "Une charge ou un produit doit correspondre à une pièce, pas à une estimation (sauf provisions justifiées)",
+             "Charge forfaitaire sans facture non déductible (CGI art. 11-I, 146)", "",
+             "Obtenir les pièces des montants ronds", ronds_od + ronds_cpt)
+
+    # B5 doublons
+    fen = defaultdict(list)
+    for e in ecr:
+        for l in e.lignes:
+            n = chiffres(l.compte)
+            if n.startswith(("6147", "617", "6131", "616", "5", "445", "345", "3455")) or n[:1] not in ("2", "3", "4", "6", "7"):
+                continue
+            fen[(l.compte, round(l.debit, 2), round(l.credit, 2))].append((e, l))
+    dbl = []
+    for (c, d, cr), items in fen.items():
+        items = sorted((x for x in items if x[0].date), key=lambda x: x[0].date)
+        for (e1, l1), (e2, l2) in zip(items, items[1:]):
+            if e1.cle != e2.cle and (e2.date - e1.date).days <= 7 and max(d, cr) >= 1:
+                dbl.append((e2, f"{c} {fr(max(d, cr))} déjà en {e1.ref}", max(d, cr)))
+    refs = defaultdict(set)
+    for e in ecr:
+        for l in e.lignes:
+            if chiffres(l.compte).startswith("441") and l.credit > TOL:
+                for t in re.findall(r"\b(?:f|fa|fact|facture|n|no|ref)?\s*[°#:]?\s*([a-z]{0,4}\d{3,}[a-z0-9/-]*)", norm(l.libelle)):
+                    refs[(l.compte, t)].add(e.cle)
+    fac = [(par_cle[k], f"référence {t} sur {c} présente dans {len(ks)} écritures", par_cle[k].montant)
+           for (c, t), ks in refs.items() if len(ks) > 1 for k in sorted(ks, key=str)[1:]]
+    if dbl or fac:
+        test("B5", "B", "attention", "Doublons possibles",
+             "Même compte et même montant à moins de 7 jours dans des écritures différentes, ou même référence de "
+             "facture fournisseur enregistrée plusieurs fois",
+             "Double enregistrement : charge ou dette surévaluée", "Charge et TVA déduites deux fois (CGI art. 11-I, 101-3°)", "",
+             "Rapprocher des pièces et des relevés du fournisseur", fac + dbl)
+
+    # B6 extournes autour de la clôture
+    if annee:
+        debut_fin = dt.date(annee, 12, 15)
+        idx = defaultdict(list)
+        for e in ecr:
+            for l in e.lignes:
+                if chiffres(l.compte)[:1] in ("6", "7"):
+                    idx[(l.compte, round(l.debit, 2), round(l.credit, 2))].append(e)
+        ext = []
+        for e in ecr:
+            if not e.date or e.date < debut_fin:
+                continue
+            for l in e.lignes:
+                if chiffres(l.compte)[:1] not in ("6", "7"):
+                    continue
+                for o in idx.get((l.compte, round(l.credit, 2), round(l.debit, 2)), []):
+                    if o.cle != e.cle and o.date and abs((o.date - e.date).days) <= 31:
+                        ext.append((e, f"{l.compte} {fr(max(l.debit, l.credit))} annulé par {o.ref}", max(l.debit, l.credit)))
+                        break
+            if re.search(r"extourne|annul|contre ?pass", norm(e.libelle)) and not any(x[0] is e for x in ext):
+                ext.append((e, f"« {e.libelle} »", e.montant))
+        if ext:
+            test("B6", "B", "attention", "Écritures annulées autour de la clôture",
+                 "Charges ou produits enregistrés puis annulés dans le mois qui entoure la clôture",
+                 "Une annulation proche de la clôture peut servir à ajuster le résultat (séparation des exercices)",
+                 "Résultat de l'exercice déplacé", "", "Obtenir les pièces de l'écriture et de son annulation", ext)
+
+    # B7 montants juste sous un seuil légal
+    caisse = [(e, l) for e in ecr for l in e.lignes if chiffres(l.compte).startswith("516")]
+    sous5 = [(e, f"décaissement de {fr(l.credit)}", l.credit) for e, l in caisse if 0.9 * SEUIL_ESPECES <= l.credit <= SEUIL_ESPECES]
+    sous20 = [(e, f"encaissement de {fr(l.debit)}", l.debit) for e, l in caisse
+              if 0.9 * SEUIL_ENCAISSEMENT <= l.debit < SEUIL_ENCAISSEMENT]
+    if len(sous5) >= 3 or sous20:
+        test("B7", "B", "attention", "Montants en espèces juste sous un seuil légal",
+             f"{len(sous5)} décaissement(s) entre 4 500 et 5 000 DH, {len(sous20)} encaissement(s) entre 18 000 et 20 000 DH",
+             "Une concentration juste sous un seuil suggère un fractionnement",
+             "Seuils : 5 000 DH par jour et par fournisseur pour la déduction des charges payées en espèces (CGI art. 11-II) ; "
+             "encaissements en espèces (CGI art. 193)", "", "Regrouper par fournisseur et par jour ; obtenir les pièces", sous5 + sous20)
+
+    # B8 cohérence des cycles
+    _cycles(gl, lignes, ecr, bal, test)
+
+    # =============================================================== C statistiques
+    bf = benford([max(l.debit, l.credit) for l in lignes if max(l.debit, l.credit) >= 10])
+    if bf["n"] >= 300 and bf["verdict1"] == "non-conformité":
+        pics = ", ".join(f"{d} ({p * 100:.1f} % au lieu de {a * 100:.1f} %)" for d, _, p, a, _ in bf["pics2"][:5])
+        test("C1", "C", "attention", "Distribution des montants éloignée de la loi de Benford",
+             f"{bf['conclusion']}. Montants commençant par {pics or '—'} surreprésentés",
+             "Signal statistique, pas une preuve : montants fabriqués, seuils d'autorisation, ou activité à prix fixes", "", "",
+             "Examiner les montants qui commencent par les chiffres surreprésentés (feuille Benford)", montant=None)
+    elif bf["n"] >= 300:
+        pics = ", ".join(f"{d} ({p * 100:.1f} % au lieu de {a * 100:.1f} %)" for d, _, p, a, _ in bf.get("pics2", [])[:5])
+        test("C1", "C", "information", "Loi de Benford", bf["conclusion"] + (f". Deux premiers chiffres surreprésentés : {pics}"
+             if pics else ""), "Le test sur les deux premiers chiffres demande beaucoup de montants : signal faible", "", "",
+             "Examiner les montants concernés si le premier chiffre est lui aussi hors norme", montant=None)
+    # C2 valeurs extrêmes par compte (méthode robuste : médiane et écart absolu médian)
+    par = defaultdict(list)
+    for e in ecr:
+        for l in e.lignes:
+            n = chiffres(l.compte)
+            if n[:1] in ("6", "7") and not n.startswith(("6114", "6124", "713", "619", "639", "659")):
+                par[l.compte].append((e, max(l.debit, l.credit)))
+    ext = []
+    for c, xs in par.items():
+        if len(xs) < 12:
+            continue
+        xs = [(e, v) for e, v in xs if v > 0]
+        logs = [math.log(v) for _, v in xs]
+        if len(logs) < 12:
+            continue
+        med = median(logs)
+        mad = median(abs(x - med) for x in logs)
+        if mad <= 0:
+            continue
+        for e, v in xs:
+            zr = 0.6745 * (math.log(v) - med) / mad
+            if zr > 3.5 and v > 5 * math.exp(med):
+                ext.append((e, f"{c} : {fr(v)} pour un montant habituel de {fr(math.exp(med))}", v))
+    if ext:
+        test("C2", "C", "attention", "Montants extrêmes par compte",
+             f"{len(ext)} ligne(s) très au-dessus des montants habituels de leur compte (écart robuste supérieur à 3,5 sur l'échelle logarithmique)",
+             "Opération exceptionnelle, erreur de saisie (zéro de trop) ou mauvaise imputation",
+             "Charge exceptionnelle à justifier (CGI art. 11-I)", "", "Obtenir la pièce", sorted(ext, key=lambda x: -x[2]))
+    # C3 ruptures mensuelles
+    rupt = []
+    P = profil(gl, exercice)
+    for fam, lib in (("ventes", "Ventes"), ("achats", "Achats"), ("externes", "Charges externes"), ("personnel", "Personnel")):
+        vals = [(m["mois"], m.get(fam, 0.0)) for m in P["mois"] if annee is None or m["cle"][0] == annee]
+        actifs = [v for _, v in vals if abs(v) > TOL]
+        if len(actifs) < 6:
+            continue
+        med = median(actifs)
+        for mois, v in vals:
+            if med > 0 and (v > 2.5 * med or (v < 0.3 * med)):
+                rupt.append((None, f"{lib}, {mois} : {fr(v)} pour une médiane mensuelle de {fr(med)}", v))
+    if rupt:
+        test("C3", "C", "information", "Mois hors tendance",
+             "Mois dont le montant s'écarte fortement de la médiane mensuelle (plus de 2,5 fois ou moins de 0,3 fois)",
+             "Saisonnalité, opération exceptionnelle, ou rattachement au mauvais mois (séparation des périodes)",
+             "Chiffre d'affaires mensuel à rapprocher des déclarations de TVA du mois (CGI art. 108, 110)", "",
+             "Expliquer chaque écart avec la direction", rupt)
+
+    # =============================================================== D séparation des exercices
+    if annee:
+        fin = dt.date(annee, 12, 31)
+        for fam, prefs, cote, lib in (("ventes", ("711", "712"), "credit", "Ventes"),
+                                      ("achats", ("611", "612", "613", "614"), "debit", "Achats et charges externes")):
+            tot = sum(getattr(l, cote) for l in lignes if chiffres(l.compte).startswith(prefs)
+                      and not chiffres(l.compte).startswith(("6114", "6124")) and l.date and l.date.year == annee)
+            der = [(e, l) for e in ecr for l in e.lignes if e.date and dt.date(annee, 12, 27) <= e.date <= fin
+                   and chiffres(l.compte).startswith(prefs) and not chiffres(l.compte).startswith(("6114", "6124"))]
+            m = sum(getattr(l, cote) for _, l in der)
+            if tot > 0 and m > 3 * tot * 5 / 365:
+                test("D1", "D", "attention", f"{lib} concentrées sur les derniers jours de l'exercice",
+                     f"{fr(m)} enregistrés du 27 au 31 décembre, soit {m / tot * 100:.1f} % de l'année pour 1,4 % des jours",
+                     "Risque de rattachement à l'exercice (CGNC, principe de spécialisation des exercices) : livraison ou service rendu après la clôture ?",
+                     "Chiffre d'affaires ou charges déplacés d'un exercice à l'autre", "",
+                     "Rapprocher les factures des bons de livraison et des pièces de janvier",
+                     [(e, f"{l.compte} {fr(getattr(l, cote))}", getattr(l, cote)) for e, l in der if getattr(l, cote) > TOL])
+        od_fin = [(e, e.libelle, e.montant) for e in ecr if e.role == "operations_diverses" and e.date
+                  and dt.date(annee, 12, 29) <= e.date <= fin and any(chiffres(l.compte)[:1] in ("6", "7") for l in e.lignes)
+                  and not any(chiffres(l.compte).startswith(("28", "29", "39", "15", "45", "49", "59", "3491", "4491", "3427", "4417", "6114", "6124", "713"))
+                              for l in e.lignes)]
+        if od_fin:
+            test("D2", "D", "attention", "Écritures manuelles de résultat des derniers jours",
+                 f"{len(od_fin)} opération(s) diverse(s) du 29 au 31 décembre touchant le résultat, hors inventaire courant "
+                 "(amortissements, provisions, stocks, régularisations)",
+                 "Ajustements de dernière minute : à justifier un par un", "Résultat fiscal à vérifier", "",
+                 "Obtenir la justification de chaque écriture", od_fin)
+        janv = [(e, f"{l.compte} {fr(l.debit)}", l.debit) for e in ecr if e.date and e.date.year == annee and e.date.month == 1
+                for l in e.lignes if chiffres(l.compte).startswith(("711", "712")) and l.debit > TOL]
+        if janv:
+            test("D3", "D", "information", "Avoirs sur ventes en janvier",
+                 f"{len(janv)} annulation(s) de ventes en janvier {annee} : elles peuvent concerner des ventes de {annee - 1}",
+                 "Si la vente annulée date de l'exercice précédent, le produit de cet exercice était surévalué",
+                 "Rectification possible de l'exercice précédent", "", "Rapprocher chaque avoir de la facture d'origine", janv)
+
+    # =============================================================== E tiers
+    _tests_tiers(gl, lignes, ecr, test)
+
+    # =============================================================== écritures à examiner
+    niv = {"élevé": 2, "moyen": 1}
+    ecritures = []
+    for cle, liste in occ.items():
+        e = par_cle[cle]
+        nat = 0
+        for l in e.lignes:
+            n = chiffres(l.compte)
+            for p, lv in nature:
+                if n.startswith(p):
+                    nat = max(nat, niv.get(lv, 0))
+                    break
+        refs_ = sorted({r for r, *_ in liste})
+        score = max(GRAVITES[g] for _, g, _, _ in liste) + nat + (len(refs_) - 1)
+        ecritures.append({"score": score, "journal": e.journal, "piece": e.piece, "date": e.date, "libelle": e.libelle,
+                          "debits": ", ".join(sorted({l.compte for l in e.debits})),
+                          "credits": ", ".join(sorted({l.compte for l in e.credits})), "montant": e.montant,
+                          "tests": ", ".join(refs_), "detail": " ; ".join(dict.fromkeys(f"{t} ({d})" for _, _, t, d in liste)),
+                          "nature": nat})
+    ecritures.sort(key=lambda x: (-x["score"], -x["montant"]))
+    tests.sort(key=lambda t: (-GRAVITES[t["gravite"]], t["ref"]))
+    return {"tests": tests, "ecritures": ecritures, "mode": mode, "annee": annee}
+
+
+def _cycles(gl, lignes, ecr, bal, test):
+    """Cohérence entre comptes qui vont ensemble dans le CGNC."""
+    def mvt(prefs, cote=None, excl=()):
+        return sum((l.debit if cote == "D" else l.credit if cote == "C" else l.debit + l.credit) for l in lignes
+                   if chiffres(l.compte).startswith(prefs) and not chiffres(l.compte).startswith(excl))
+
+    def solde(prefs):
+        if bal is None:
+            return 0.0
+        return sum(c.net for c in bal if chiffres(c.numero).startswith(prefs))
+
+    def cyc(gravite, titre, constat, comptable, fiscal="", juridique="", diligence="", montant=None):
+        test("B8", "B", gravite, titre, constat, comptable, fiscal, juridique, diligence, montant=montant)
+
+    # cessions d'immobilisations
+    p751, p651 = mvt("751", "C"), mvt("651", "D")
+    sortie = mvt(("21", "22", "23", "24", "25"), "C", ("239", "2285"))
+    if p751 > TOL and p651 < TOL:
+        cyc("anomalie", "Produit de cession sans sortie de l'immobilisation",
+            f"Produits de cession {fr(p751)} sans valeur nette comptable au 651",
+            "La cession retire la valeur d'entrée et les amortissements de l'actif et porte la VNA au 651 (CGNC, rubrique 23)",
+            "Plus-value surévaluée du montant de la VNA (CGI art. 9-I-C-1°) ; amortissement d'un bien sorti",
+            "", "Obtenir l'acte de cession et reconstituer la sortie", p751)
+    if p651 > TOL and p751 < TOL:
+        cyc("attention", "Immobilisation sortie sans produit de cession",
+            f"VNA de {fr(p651)} sans produit de cession",
+            "Mise au rebut, destruction ou cession gratuite : à documenter",
+            "Cession gratuite ou à un prix nul : libéralité possible (CGI art. 11-IV) ; TVA déduite à régulariser",
+            "", "Obtenir le procès-verbal de mise au rebut ou l'acte", p651)
+    if sortie > TOL and p651 < TOL and p751 < TOL:
+        cyc("attention", "Immobilisations créditées sans cession ni VNA",
+            f"{fr(sortie)} au crédit des comptes d'immobilisations sans passage par 651 ni 751",
+            "Reclassement entre comptes, ou sortie mal comptabilisée", "Plus ou moins-value non dégagée", "",
+            "Identifier les écritures au crédit des immobilisations", sortie)
+    # paie
+    sal = mvt("6171", "D")
+    if sal > TOL:
+        if mvt("4441", "C") < TOL and mvt("6174", "D") < TOL:
+            cyc("anomalie", "Salaires sans cotisations CNSS", f"Rémunérations {fr(sal)} sans cotisation constatée (4441, 6174)",
+                "Les charges sociales accompagnent les rémunérations", "",
+                "Déclaration et versement des cotisations CNSS obligatoires (régime de sécurité sociale)",
+                "Obtenir les bordereaux CNSS", sal)
+        if mvt(("4457", "4452"), "C") < TOL:
+            cyc("attention", "Salaires sans retenue d'IR comptabilisée",
+                f"Rémunérations {fr(sal)} sans aucun crédit des comptes d'impôts à payer (4452, 4457)",
+                "La retenue d'IR sur salaires doit apparaître dans un compte de l'État",
+                "Retenue à la source de l'IR sur chaque paiement (voir la feuille des risques fiscaux)", "",
+                "Obtenir les états de paie et les déclarations d'IR", sal)
+    # TVA facturée
+    ventes_e = [e for e in ecr if any(chiffres(l.compte).startswith(("711", "712")) and l.credit > TOL for l in e.lignes)]
+    sans_tva = [e for e in ventes_e if not any(chiffres(l.compte).startswith("4455") for l in e.lignes)]
+    if ventes_e and sans_tva and len(sans_tva) < len(ventes_e):
+        cyc("attention", "Ventes sans TVA facturée",
+            f"{len(sans_tva)} écriture(s) de vente sur {len(ventes_e)} sans ligne de TVA facturée (4455)",
+            "Ventes exonérées, à l'export, ou TVA oubliée",
+            "Exonération à justifier ligne par ligne (attestations, documents d'export) ; à défaut TVA due (CGI art. 108)", "",
+            "Identifier la nature de chaque vente sans TVA", sum(e.montant for e in sans_tva))
+    if mvt("4455", "C") > TOL and mvt("4456") < TOL:
+        cyc("attention", "TVA facturée jamais liquidée", "La TVA facturée (4455) n'est jamais virée à la TVA due (4456)",
+            "Les déclarations de TVA ne sont pas traduites en comptabilité",
+            "Rapprocher le grand livre des déclarations de TVA déposées (CGI art. 108, 110)", "",
+            "Obtenir les déclarations de TVA de l'exercice")
+    # dividendes et intérêts de comptes courants sans retenue
+    div = [e for e in ecr if any(chiffres(l.compte).startswith("4465") and l.debit > TOL for l in e.lignes)
+           and any(chiffres(l.compte).startswith("51") and l.credit > TOL for l in e.lignes)
+           and not any(chiffres(l.compte).startswith("445") and l.credit > TOL for l in e.lignes)]
+    if div:
+        cyc("attention", "Dividendes payés sans retenue à la source dans l'écriture",
+            f"{len(div)} paiement(s) de dividendes sans crédit d'un compte de l'État",
+            "La retenue sur dividendes doit être constatée au paiement",
+            "Retenue à la source sur les dividendes, versée dans le mois suivant (voir la feuille des risques fiscaux)",
+            "Distribution conforme à la décision de l'assemblée", "Vérifier le calcul et le versement de la retenue",
+            sum(e.montant for e in div))
+    cca = [e for e in ecr if any(chiffres(l.compte).startswith("63114") and l.debit > TOL for l in e.lignes)
+           and not any(chiffres(l.compte).startswith("445") for l in e.lignes)]
+    if cca:
+        cyc("attention", "Intérêts de comptes courants sans retenue à la source",
+            f"{len(cca)} écriture(s) d'intérêts servis aux associés sans compte de l'État",
+            "La retenue s'enregistre au moment où les intérêts sont servis",
+            "Retenue de 20 % (10 % si non résident) ; intérêts déductibles dans les limites légales (CGI, voir la feuille des risques fiscaux)",
+            "Convention avec l'associé (loi 5-96 art. 64 ; loi 17-95 art. 56)", "Obtenir la convention et le calcul",
+            sum(e.montant for e in cca))
+    # amortissements, stocks, régularisations
+    if bal is not None:
+        brut = solde(("22", "23")) - solde("2285") - solde("239")
+        if brut > 1000 and mvt(("619", "659"), "D") < TOL:
+            cyc("anomalie", "Aucune dotation aux amortissements",
+                f"Immobilisations brutes {fr(brut)} et aucune dotation aux amortissements dans le grand livre",
+                "Les dotations sont souvent passées en fin d'exercice : vérifier qu'elles n'ont pas été omises",
+                "Un amortissement non comptabilisé est définitivement perdu (CGI art. 10-I-F-1°-b)", "",
+                "Obtenir le tableau des amortissements", brut)
+        stock = solde(("31", "32", "33"))
+        if stock > TOL and mvt(("6114", "6124", "713")) < TOL and mvt(("611", "612"), "D", ("6114", "6124")) > TOL:
+            cyc("attention", "Stocks sans variation comptabilisée",
+                f"Stocks au bilan {fr(stock)} et achats dans l'exercice, sans aucune écriture de variation de stocks",
+                "L'inventaire de clôture se traduit par la variation de stocks (fiche 6114)",
+                "Résultat faussé de la variation non constatée (CGI art. 8-I)", "", "Obtenir l'inventaire physique", stock)
+    q4 = mvt(("6131", "6134"), "D")
+    if q4 > TOL and mvt("3491", "D") < TOL:
+        cyc("information", "Aucune charge constatée d'avance",
+            f"Loyers et primes d'assurance {fr(q4)} et aucune charge constatée d'avance (3491)",
+            "Une prime ou un loyer payé d'avance pour une période qui déborde la clôture se rattache en partie à l'exercice suivant (CGNC, 3491)",
+            "Charge de l'exercice suivant déduite trop tôt", "", "Revoir les contrats d'assurance et de bail")
+    if mvt(("6311",), "D") > TOL and solde(("14", "55")) > -TOL and mvt(("14",)) < TOL:
+        cyc("information", "Intérêts sans emprunt", "Intérêts comptabilisés alors qu'aucun emprunt ni crédit de trésorerie n'apparaît",
+            "Nature des intérêts à vérifier (agios, crédit fournisseur, compte courant)", "Déductibilité selon la nature", "",
+            "Obtenir les relevés et contrats")
+    an = gl.a_nouveaux()
+    ouv = defaultdict(float)
+    for l in gl.lignes:
+        if l.journal in an and chiffres(l.compte).startswith(("3491", "4491", "3427", "4417")):
+            ouv[chiffres(l.compte)[:4]] += l.debit - l.credit
+    for c, v in ouv.items():
+        if abs(v) > TOL and mvt(c, "C" if v > 0 else "D") < TOL:
+            cyc("attention", f"Régularisation d'ouverture {c} non contre-passée",
+                f"Le compte {c} porte {fr(abs(v))} à l'ouverture et n'est pas contre-passé dans l'exercice",
+                "Les régularisations de clôture sont contre-passées à l'ouverture de l'exercice suivant (CGNC, 342 et 349)",
+                "Charge ou produit compté deux fois ou jamais", "", "Contre-passer et vérifier", abs(v))
+
+
+def _tests_tiers(gl, lignes, ecr, test):
+    an = gl.a_nouveaux()
+    comptes = {l.compte for l in gl.lignes if _tiers(l.compte)}
+    if len(comptes) < 2:
+        return
+    formes = re.compile(r"\b(sarl|sa|sas|ste|societe|stes|ets|etablissements|au|s a r l|s a|cie|group|groupe)\b")
+
+    def nom(c):
+        lib = gl.libelles.get(c, "")
+        return re.sub(r"\s+", " ", formes.sub(" ", norm(lib))).strip()
+
+    cl = defaultdict(set)
+    fo = defaultdict(set)
+    for c in comptes:
+        k = nom(c)
+        if len(k) < 3:
+            continue
+        (cl if chiffres(c).startswith("342") else fo)[k].add(c)
+    both = [(None, f"« {k} » : client {', '.join(sorted(cl[k]))} et fournisseur {', '.join(sorted(fo[k]))}", 0)
+            for k in cl if k in fo]
+    if both:
+        test("E1", "E", "attention", "Tiers à la fois client et fournisseur",
+             f"{len(both)} tiers apparaissent à la fois en clients et en fournisseurs",
+             "Risque de compensation non documentée entre créance et dette (CGNC, principe de clarté)",
+             "Opérations réciproques : prix à comparer au prix normal (CGI art. 11-IV, 213-II)",
+             "Si le tiers est lié à un associé ou un dirigeant : convention réglementée (loi 17-95 art. 56 ; loi 5-96 art. 64)",
+             "Obtenir les contrats et vérifier les compensations", both, montant=None)
+
+    # soldes par tiers et paiements en espèces
+    solde = defaultdict(float)
+    mouv = defaultdict(list)
+    for l in gl.lignes:
+        if l.compte in comptes:
+            solde[l.compte] += l.debit - l.credit
+            if l.journal not in an:
+                mouv[l.compte].append(l)
+    inv = [(None, f"{c} {gl.libelles.get(c, '')} : {'créditeur' if v < 0 else 'débiteur'} de {fr(abs(v))}", abs(v))
+           for c, v in sorted(solde.items()) if (chiffres(c).startswith("342") and v < -TOL) or (chiffres(c).startswith("441") and v > TOL)]
+    if inv:
+        test("E2", "E", "information", "Tiers dont le solde est de sens inverse",
+             f"{len(inv)} client(s) créditeur(s) ou fournisseur(s) débiteur(s) à la clôture",
+             "Avances, avoirs non imputés ou paiements en double : à reclasser au bilan (clients créditeurs en 4421, fournisseurs débiteurs en 3411)",
+             "", "", "Obtenir le détail et reclasser", inv)
+
+    occas = []
+    for c, ls in mouv.items():
+        if not chiffres(c).startswith("441") or any(l.journal in an for l in gl.lignes if l.compte == c):
+            continue
+        fact = [l for l in ls if l.credit > TOL]
+        ds = [l.date for l in ls if l.date]
+        if 1 <= len(fact) <= 2 and ds and (max(ds) - min(ds)).days <= 60 and abs(solde[c]) <= TOL:
+            esp = any(chiffres(x.compte).startswith("516") for e in ecr for x in e.lignes if any(y.compte == c for y in e.lignes))
+            occas.append((None, f"{c} {gl.libelles.get(c, '')} : {fr(sum(l.credit for l in fact))}{', payé en espèces' if esp else ''}",
+                          sum(l.credit for l in fact)))
+    if occas:
+        test("E3", "E", "information", "Fournisseurs occasionnels",
+             f"{len(occas)} fournisseur(s) apparu(s), facturé(s) au plus deux fois et soldé(s) en moins de 60 jours",
+             "Fournisseurs ponctuels : réalité de la prestation à vérifier par sondage",
+             "Facture régulière exigée ; fournisseur défaillant ou fictif : charge et TVA rejetées (CGI art. 11-I, 146)", "",
+             "Vérifier l'identifiant fiscal et la facture", occas)
+
+    esp = defaultdict(float)
+    det = defaultdict(list)
+    for e in ecr:
+        cai = sum(l.credit for l in e.lignes if chiffres(l.compte).startswith("516"))
+        if cai <= TOL or not e.date:
+            continue
+        for l in e.lignes:
+            if l.compte in comptes and chiffres(l.compte).startswith("441") and l.debit > TOL:
+                esp[(l.compte, e.date)] += min(l.debit, cai)
+                det[(l.compte, e.date)].append(e)
+    trop = [(det[k][0], f"{k[0]} {gl.libelles.get(k[0], '')} le {k[1]} : {fr(v)} en {len(det[k])} paiement(s)", v)
+            for k, v in esp.items() if v > SEUIL_ESPECES]
+    if trop:
+        test("E4", "E", "anomalie", "Fournisseurs payés en espèces au-delà de 5 000 DH par jour",
+             f"{len(trop)} cas d'un même fournisseur payé en espèces pour plus de 5 000 DH le même jour (paiements fractionnés compris)",
+             "Paiements en espèces importants", "Charge et TVA non déductibles au-delà de 5 000 DH par jour et par fournisseur (CGI art. 11-II, 106-II)",
+             "", "Obtenir les pièces ; réintégrer la charge et reverser la TVA déduite", trop)

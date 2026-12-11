@@ -36,6 +36,7 @@ flowchart LR
 | **Comprendre ce qui a bougé** d'une année sur l'autre | Une revue analytique : variations des postes, des soldes de gestion et de 15 ratios |
 | **Fiabiliser** une balance ou un grand livre | Les incohérences au regard du CGNC, classées de la plus grave à la simple information |
 | Savoir **où regarder en priorité** | Les comptes sensibles par nature, et si leur solde traîne depuis l'exercice précédent |
+| **Fouiller un grand livre** | Les écritures inhabituelles classées par priorité, les statistiques du grand livre et la loi de Benford |
 | Préparer la **revue fiscale et juridique** | Pour chaque compte, l'impôt ou la règle de droit en jeu, le risque, la déclaration ou formalité liée, et le texte à relire |
 | Gagner du temps sur la **liasse** | Une copie de votre modèle de liasse DGI, remplie avec les balances N et N-1 |
 | Une réponse sur **un compte** ou une écriture | L'explication du compte, son rattachement au CGNC, l'écriture proposée, textes à l'appui |
@@ -74,7 +75,7 @@ Claude lit d'abord le fichier, vous montre comment il l'a compris (colonnes, jou
 
 💡 **Pour un meilleur résultat**, fournissez :
 - **la balance N-1** : elle débloque la revue analytique, le lien de chaque solde avec l'exercice précédent et le contrôle des acomptes d'impôt ;
-- **le grand livre** : il débloque les contrôles écriture par écriture (journaux, doublons, caisse, paiements en espèces).
+- **le grand livre** : il débloque les contrôles écriture par écriture, les statistiques et la détection d'anomalies (voir plus bas).
 
 ---
 
@@ -115,6 +116,10 @@ Chaque classeur s'ouvre sur un **Sommaire** : chiffres clés, points à retenir,
 | **Échéancier fiscal** | Les déclarations et versements à venir, avec leurs dates |
 | Balance | Tous les comptes, avec leur lien à N-1, leur niveau de risque et les impôts concernés |
 | Journaux *(avec le grand livre)* | Le rôle reconnu de chaque journal (achats, ventes, banque, paie, OD…), quel que soit son nom dans le logiciel du client |
+| **Anomalies du grand livre** *(avec le grand livre)* | Une trentaine de tests sur les écritures, avec leurs trois angles comptable, fiscal et juridique |
+| **Écritures à examiner** *(avec le grand livre)* | La liste des pièces à demander, de la plus urgente à la moins urgente |
+| Profil du grand livre *(avec le grand livre)* | Volumes, mois par mois, opérations diverses, fin d'exercice, principaux clients et fournisseurs |
+| Benford *(avec le grand livre)* | Les premiers chiffres des montants comparés à la loi de Benford, avec graphique |
 
 ---
 
@@ -162,6 +167,25 @@ Les 413 comptes du plan CGNC (classes 1 à 7) ont été examinés sous l'angle f
 | Prescription | Jusqu'à quand l'exercice peut-il être contrôlé ? |
 
 Ce sont des **ordres de grandeur** pour orienter la revue, calculés à partir de la balance (taux normal, clôture au 31 décembre). Ils ne remplacent pas la liasse fiscale.
+
+---
+
+## 🔎 Le grand livre à la loupe
+
+Avec un grand livre, le plugin lit **chaque écriture** et cherche ce qui sort de l'ordinaire. Il ne se contente pas d'une liste de « paires interdites » : il connaît, pour chaque compte du CGNC, **les comptes qui doivent normalement se trouver en face** au débit et au crédit (d'après le fonctionnement des comptes décrit par le CGNC et les fiches de Houjja), et signale ce qui s'en écarte.
+
+| Famille | Exemples de ce qui est repéré |
+|---|---|
+| **A. Intégrité** | Écriture déséquilibrée · numéros de pièces manquants · écriture datée hors de l'exercice, un dimanche ou un jour férié · libellé vide ou « divers » |
+| **B. Écritures inhabituelles** | Charge et produit compensés · vente portée au compte courant d'un associé · capital libéré en espèces · réserve virée en produit · immobilisation sortie sans VNA · vente saisie en OD alors qu'un journal de ventes existe · montants ronds · doublons et factures saisies deux fois · annulations autour de la clôture · paiements en espèces juste sous 5 000 DH |
+| **B. Cycles incohérents** | Produit de cession sans sortie d'immobilisation · salaires sans CNSS ni IR · ventes sans TVA · dividendes ou intérêts de comptes courants payés sans retenue · aucune dotation aux amortissements · régularisations d'ouverture non contre-passées |
+| **C. Statistiques** | Loi de Benford · montants extrêmes pour un compte · mois hors tendance |
+| **D. Séparation des exercices** | Ventes ou achats concentrés sur les derniers jours · écritures manuelles du 29 au 31 décembre · avoirs de janvier sur des ventes de l'année précédente |
+| **E. Tiers** | Même société cliente et fournisseur · client créditeur, fournisseur débiteur · fournisseur occasionnel payé en espèces · fournisseur payé plus de 5 000 DH en espèces le même jour |
+
+Chaque écriture signalée reçoit un **score** : la gravité du test, plus la sensibilité des comptes touchés, plus un point par test supplémentaire. **Le montant ne sert qu'à départager** : une petite écriture sur un compte sensible passe avant une grosse écriture banale. La feuille *Écritures à examiner* devient la liste des pièces à demander au client.
+
+> ⚠️ Un test statistique **ne prouve rien** : il indique où regarder. Benford n'a de sens qu'avec plusieurs centaines de montants « naturels ».
 
 ---
 
@@ -285,13 +309,15 @@ python scripts/cgnc.py compte 3421 61462
 | `data/plan_cgnc.txt` | Plan de comptes du CGNC, classes 1 à 8 (Code comptable tome 2 et fiches par compte, via Houjja) |
 | `data/risques_nature.txt` | Risques par nature de compte : niveau, risque, diligence, recherche Houjja. À adapter par le cabinet |
 | `data/fiscalite_cgi.txt` | Lien entre comptes du CGNC, CGI 2026 et droit des affaires : impôt ou domaine du droit, condition de déclenchement, fait comptable, risque, déclarations ou formalités, textes |
+| `data/comportement_comptes.txt` | Pour chaque compte, les contreparties attendues au débit et au crédit, avec la source (CGNC, fiche, ou usage à confirmer) |
+| `data/paires_suspectes.txt` | Paires de comptes suspectes dans une même écriture, avec les angles comptable, fiscal et juridique et la diligence |
 
 ### Structure
 
 | Dossier | Rôle |
 |---|---|
 | `skills/` | Les trois skills : `etats-de-synthese`, `audit-comptable`, `plan-comptable` |
-| `scripts/cgnc_lib/` | Lecture des fichiers, états, analytique, audit, fiscalité, liasse, mise en forme Excel |
+| `scripts/cgnc_lib/` | Lecture des fichiers, états, analytique, audit, grand livre (statistiques et anomalies), fiscalité, liasse, mise en forme Excel |
 | `PREREQUIS.md` | Ce que Claude vérifie et installe sur le poste |
 | `TRIPLE_CONTROLE.md` | La règle du triple contrôle comptable, juridique, fiscal |
 | `chatgpt/` | Les instructions du GPT personnalisé |

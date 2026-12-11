@@ -496,7 +496,8 @@ def _ligne_var(f: Feuille, lib, a, b, st="", ret=0):
 # ====================================================================== AUDIT
 def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict], risques: list[dict],
                  journaux: dict | None, fiscaux: list[dict] | None = None, ctl_fiscaux: list[dict] | None = None,
-                 echeances: list[tuple] | None = None, bal=None, bal_n1=None) -> None:
+                 echeances: list[tuple] | None = None, bal=None, bal_n1=None, profil_gl: dict | None = None,
+                 anomalies_gl: dict | None = None) -> None:
     wb = Workbook()
     wb.remove(wb.active)
     sous = f"{societe} — exercice {exercice}"
@@ -612,6 +613,9 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
             f.ligne([j, roles.get(p["role"], p["role"]), p["lignes"], str(p["du"] or ""), str(p["au"] or ""),
                      p["debit"], p["credit"]], formats={2: "0"})
 
+    if anomalies_gl is not None:
+        _feuilles_grand_livre(wb, sous, profil_gl, anomalies_gl)
+
     # ---------------- Sommaire
     nb = {g: sum(1 for c in constats if c["gravite"] == g) for g in GRAVITE}
     nr = {n: len({r["compte"] for r in risques if r["niveau"] == n}) for n in NIVEAU}
@@ -642,6 +646,17 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
         feuilles.append(("Balance", "Balance complète, lien avec N-1, risque par nature et impôts concernés par compte."))
     if journaux:
         feuilles.append(("Journaux", "Journaux du grand livre et rôle déduit de leur contenu."))
+    if anomalies_gl is not None:
+        t = anomalies_gl["tests"]
+        messages.append(f"Grand livre : {sum(1 for x in t if x['gravite'] == 'anomalie')} anomalie(s), "
+                        f"{sum(1 for x in t if x['gravite'] == 'attention')} point(s) à vérifier ; "
+                        f"{len(anomalies_gl['ecritures'])} écriture(s) à examiner, dont "
+                        f"{sum(1 for e in anomalies_gl['ecritures'] if e['score'] >= 5)} prioritaire(s).")
+        feuilles += [("Anomalies du grand livre", "Tests sur les écritures : intégrité, écritures inhabituelles, statistiques, "
+                                                  "séparation des exercices, tiers ; avec les angles comptable, fiscal et juridique."),
+                     ("Écritures à examiner", "Une ligne par écriture signalée, classée par score : les pièces à demander en priorité."),
+                     ("Profil du grand livre", "Volumes, saisonnalité, opérations diverses, fin d'exercice, concentration des tiers."),
+                     ("Benford", "Distribution des premiers chiffres des montants comparée à la loi de Benford.")]
     _sommaire(wb, "Audit comptable et fiscal", societe, exercice, [], feuilles, messages,
               ["Couleurs : rouge = anomalie ou risque élevé ; orange = à vérifier ou risque moyen ; vert = risque faible ; "
                "bleu = information.",
@@ -649,3 +664,128 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
                "Les références au CGI renvoient à l'édition 2026 lue dans Houjja ; les textes font foi.",
                "Chaque tableau a un filtre sur la ligne d'en-tête."])
     wb.save(chemin)
+
+
+# ------------------------------------------------------------------ grand livre : statistiques et anomalies
+GROUPES_GL = {"A": "Intégrité", "B": "Inhabituelle", "C": "Statistique", "D": "Séparation", "E": "Tiers"}
+
+
+def _feuilles_grand_livre(wb: Workbook, sous: str, P: dict | None, A: dict) -> None:
+    from openpyxl.chart import BarChart, Reference
+
+    f = Feuille(wb, "Anomalies du grand livre", "Anomalies du grand livre", sous,
+                ["Réf.", "Groupe", "Gravité", "Anomalie", "Constat", "Nombre", "Montant", "Exemples (écritures)",
+                 "Angle comptable", "Angle fiscal", "Angle juridique", "Diligence"],
+                [6, 12, 11, 30, 48, 8, 15, 60, 44, 44, 40, 36], filtre=True, enroule=(3, 4, 7, 8, 9, 10, 11),
+                intro=("Tests réalisés sur chaque écriture du grand livre (regroupée par " + A["mode"] + "). "
+                       "A : intégrité ; B : écritures inhabituelles, dont les contreparties qui sortent du fonctionnement "
+                       "des comptes décrit par le CGNC (référentiel data/comportement_comptes.txt) et les paires suspectes "
+                       "(data/paires_suspectes.txt) ; C : statistiques ; D : séparation des exercices ; E : tiers. "
+                       "Un test ne prouve rien : il dit où regarder. Aucun cas n'est écarté pour son faible montant."))
+    for t in A["tests"]:
+        lib, fond = GRAVITE[t["gravite"]]
+        f.ligne([t["ref"], GROUPES_GL[t["groupe"]], lib, t["titre"], t["constat"], t["nombre"], _v(t["montant"]),
+                 t["exemples"], t["comptable"], t["fiscal"], t["juridique"], t["diligence"]],
+                fonds={2: fond}, formats={5: "0"})
+    if not A["tests"]:
+        f.note("Aucune anomalie relevée par les tests du grand livre.")
+    f.fin()
+
+    f = Feuille(wb, "Écritures à examiner", "Écritures à examiner, par priorité", sous,
+                ["Score", "Journal", "Pièce", "Date", "Libellé", "Comptes débités", "Comptes crédités", "Montant",
+                 "Tests", "Pourquoi"],
+                [7, 9, 12, 11, 36, 22, 22, 15, 10, 80], filtre=True, enroule=(4, 5, 6, 9),
+                intro="Score = gravité la plus forte (3 anomalie, 2 à vérifier, 1 information) + sensibilité du compte par "
+                      "nature (2 élevée, 1 moyenne) + 1 par test supplémentaire sur la même écriture. Le montant ne sert "
+                      "qu'à départager deux écritures de même score. Commencez par les scores de 5 et plus.")
+    for e in A["ecritures"]:
+        f.ligne([e["score"], e["journal"], e["piece"], str(e["date"] or ""), e["libelle"], e["debits"], e["credits"],
+                 _v(e["montant"]), e["tests"], e["detail"]],
+                fonds={0: "rouge" if e["score"] >= 5 else "orange" if e["score"] >= 3 else None}, formats={0: "0"})
+    if not A["ecritures"]:
+        f.note("Aucune écriture signalée.")
+    f.fin()
+
+    if P is None:
+        return
+    f = Feuille(wb, "Profil du grand livre", "Profil du grand livre", sous,
+                ["Mois", "Lignes", "Mouvements débit", "Ventes (711-712)", "Achats (611-612)", "Charges externes (613-614)",
+                 "Personnel (617)", "Opérations diverses", "Sorties de caisse"],
+                [22, 10, 18, 18, 18, 18, 18, 18, 18],
+                intro="Statistiques descriptives : elles ne portent pas de jugement, elles montrent comment le grand livre "
+                      "est construit. Les à-nouveaux sont exclus.")
+    v = P["volume"]
+    f.section("Volume")
+    for lib, val in (("Lignes d'écritures", v["lignes"]), ("Écritures", v["ecritures"]), ("Journaux", v["journaux"]),
+                     ("Comptes mouvementés", v["comptes"]), ("Total des mouvements débit", _v(v["debit"])),
+                     ("Période", f"du {v['du']} au {v['au']}"), ("Lignes d'à-nouveaux exclues", v["lignes_a_nouveaux"]),
+                     ("Regroupement des écritures", P["mode_ecritures"])):
+        f.ligne([lib, val], formats={1: "#,##0" if isinstance(val, int) else NUM})
+    f.section("Opérations diverses et fin d'exercice")
+    od = P["od"]
+    f.ligne(["Journaux d'opérations diverses", ", ".join(od["journaux"]) or "aucun"])
+    f.ligne(["Part des opérations diverses (montant)", od["part_montant"]], formats={1: PCT})
+    f.ligne(["Part des opérations diverses (lignes)", od["part_lignes"]], formats={1: PCT})
+    if "fin_exercice" in P:
+        fe = P["fin_exercice"]
+        f.ligne(["Lignes des 5 derniers jours", fe["lignes_5_derniers_jours"]], formats={1: "#,##0"})
+        f.ligne(["Part du montant des 5 derniers jours", fe["part_montant_5_derniers_jours"]], formats={1: PCT})
+        f.ligne(["Lignes datées après la clôture", fe["lignes_apres_cloture"]], formats={1: "#,##0"})
+    st = P["structure"]
+    f.section("Structure des écritures")
+    f.ligne(["Lignes par écriture (moyenne)", round(st["lignes_par_ecriture_moy"], 1)], formats={1: "0.0"})
+    f.ligne(["Lignes par écriture (maximum)", st["lignes_par_ecriture_max"]], formats={1: "0"})
+    f.ligne(["Montants ronds (multiples de 1 000, parmi les montants d'au moins 1 000)", st["taux_montants_ronds"]], formats={1: PCT})
+    f.ligne(["Lignes sans libellé", st["sans_libelle"]], formats={1: "#,##0"})
+    f.ligne(["Libellés les plus fréquents", "; ".join(f"{l} ({n})" for l, n in st["libelles_frequents"])])
+    for lib, c in (("Clients", P["tiers"]["clients"]), ("Fournisseurs", P["tiers"]["fournisseurs"])):
+        if not c["nombre"]:
+            continue
+        f.section(f"{lib} : {c['nombre']} comptes, les 10 premiers font {c['part_top10'] * 100:.1f} % du total")
+        for compte, nom, val, part in c["top"]:
+            f.ligne([f"{compte} {nom}".strip(), None, _v(val), None, None, None, None, None, None])
+    f.section("Mois par mois")
+    debut = f.r
+    for m in P["mois"]:
+        f.ligne([m["mois"], int(m.get("lignes", 0)), _v(m.get("debit", 0)), _v(m.get("ventes", 0)), _v(m.get("achats", 0)),
+                 _v(m.get("externes", 0)), _v(m.get("personnel", 0)), _v(m.get("od", 0)), _v(m.get("caisse_sorties", 0))],
+                formats={1: "#,##0"})
+    if P["mois"]:
+        ch = BarChart()
+        ch.title, ch.y_axis.title, ch.height, ch.width = "Ventes et achats par mois", "DH", 8, 22
+        ch.add_data(Reference(f.ws, min_col=4, max_col=5, min_row=debut, max_row=f.r - 1), titles_from_data=False)
+        ch.set_categories(Reference(f.ws, min_col=1, min_row=debut, max_row=f.r - 1))
+        from openpyxl.chart.series import SeriesLabel
+        ch.series[0].tx = SeriesLabel(v="Ventes")
+        if len(ch.series) > 1:
+            ch.series[1].tx = SeriesLabel(v="Achats")
+        f.ws.add_chart(ch, f"K{f.entete}")
+
+    b = P["benford"]
+    f = Feuille(wb, "Benford", "Loi de Benford : premier chiffre des montants", sous,
+                ["Premier chiffre", "Fréquence observée", "Fréquence attendue", "Écart", "Score z"],
+                [16, 18, 18, 14, 12],
+                intro="Dans beaucoup de populations de montants naturels, le chiffre 1 apparaît en tête environ 30 % des fois et "
+                      "le 9 moins de 5 %. Un écart marqué peut venir de montants inventés, de seuils d'autorisation contournés "
+                      "ou simplement d'une activité à prix fixes. Seuils d'écart moyen (Nigrini) : 0,006 / 0,012 / 0,015 pour le "
+                      "premier chiffre. Un score z supérieur à 1,96 signale un écart significatif pour ce chiffre.")
+    f.section(f"Ensemble du grand livre ({b['n']} montants d'au moins 10) : {b['conclusion']}")
+    if "premier" in b:
+        debut = f.r
+        for d, o, a, z in b["premier"]:
+            f.ligne([d, o, a, o - a, round(z, 2)], formats={0: "0", 1: PCT, 2: PCT, 3: PCT, 4: "0.00"},
+                    fonds={4: "orange" if z > 1.96 else None})
+        ch = BarChart()
+        ch.title, ch.height, ch.width = "Observé et attendu", 8, 16
+        ch.add_data(Reference(f.ws, min_col=2, max_col=3, min_row=debut, max_row=f.r - 1), titles_from_data=False)
+        ch.set_categories(Reference(f.ws, min_col=1, min_row=debut, max_row=f.r - 1))
+        from openpyxl.chart.series import SeriesLabel
+        ch.series[0].tx, ch.series[1].tx = SeriesLabel(v="Observé"), SeriesLabel(v="Benford")
+        f.ws.add_chart(ch, f"G{f.entete}")
+        if b.get("pics2"):
+            f.section("Deux premiers chiffres les plus surreprésentés (score z supérieur à 3)")
+            for d, nb, o, a, z in b["pics2"]:
+                f.ligne([d, o, a, o - a, round(z, 2)], formats={0: "0", 1: PCT, 2: PCT, 3: PCT, 4: "0.00"})
+    f.section("Par journal")
+    for j, bj in P["benford_journaux"].items():
+        f.ligne([j or "(sans code)", bj["conclusion"]])

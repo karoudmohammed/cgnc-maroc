@@ -145,11 +145,25 @@ def cmd_audit(a):
     ctl_f = F.controles_fiscaux(travail, a.exercice, gl, b1)
     ech = F.echeancier(a.exercice, -travail.somme(("711", "712")))
     sortie = a.sortie or "audit_cgnc.xlsx"
+    prof = anom = None
+    if gl is not None:
+        from cgnc_lib import grand_livre as GL
+        prof = GL.profil(gl, a.exercice)
+        anom = GL.anomalies(gl, travail, a.exercice)
     ecrire_audit(sortie, a.societe, a.exercice, constats, risques, gl.journaux if gl else None, fiscaux, ctl_f, ech,
-                 travail, b1)
+                 travail, b1, prof, anom)
+    resume_gl = None
+    if anom is not None:
+        resume_gl = {"regroupement": anom["mode"],
+                     "tests": [{k: t[k] for k in ("ref", "gravite", "titre", "nombre", "montant")} for t in anom["tests"]],
+                     "ecritures_a_examiner": len(anom["ecritures"]),
+                     "prioritaires": [{k: e[k] for k in ("score", "journal", "piece", "date", "montant", "detail")}
+                                      for e in anom["ecritures"][:15]],
+                     "benford": prof["benford"].get("conclusion")}
     print(json.dumps({"fichier": os.path.abspath(sortie), "constats": constats, "risques": risques,
                       "controles_fiscaux": ctl_f, "risques_fiscaux": len(fiscaux),
-                      "journaux": gl.journaux if gl else None}, ensure_ascii=False, indent=1, default=str))
+                      "journaux": gl.journaux if gl else None, "grand_livre": resume_gl},
+                     ensure_ascii=False, indent=1, default=str))
 
 
 def cmd_liasse(a):

@@ -332,7 +332,8 @@ def auditer(bal: Balance, gl: GrandLivre | None = None, bal_ref: Balance | None 
                         _liste(f"{c} ({fr(m)})" for c, m in sorted(inv.items())), sum(inv.values()))
         constat("C26", "information", "Grand livre non fourni : les contrôles par écriture n'ont pas été réalisés "
                 "(concordance grand livre / balance, équilibre des journaux et des écritures, caisse créditrice en cours "
-                "d'exercice, écritures en double, paiements en espèces)")
+                "d'exercice, écritures en double, paiements en espèces) ni les statistiques et la détection d'anomalies "
+                "(contreparties inhabituelles, paires suspectes, Benford, valeurs extrêmes, séparation des exercices, tiers)")
     if gl is not None:
         _auditer_gl(gl, bal, constat)
     return K, risques_par_nature(bal, bal_n1)

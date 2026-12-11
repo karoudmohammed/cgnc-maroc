@@ -1,0 +1,112 @@
+# Comportement normal des comptes du CGNC dans une écriture du grand livre.
+# Pour chaque ligne d'un compte surveillé, le plugin regarde les comptes de l'AUTRE côté de la même écriture.
+# Si aucun d'eux n'est une contrepartie attendue, l'écriture est signalée comme « contrepartie inhabituelle ».
+#
+# Format : préfixe du compte|sens de la ligne (D = débité, C = crédité)|contreparties attendues (préfixes, séparés par des virgules)|fonctionnement selon le CGNC|ce que peut signifier une autre contrepartie|source
+# Le préfixe le plus long l'emporte pour un même sens. Un préfixe précédé de « ! » est exclu de la règle plus courte.
+# Sources : « CGNC » = Code général de normalisation comptable, titre III (Houjja, document 362) ; « fiche » = fiche du compte dans Houjja ;
+# « usage » = fonctionnement courant non décrit mot pour mot dans les passages lus : à confirmer dans Houjja avant de conclure.
+
+# ---------------------------------------------------------------- Classe 1
+1111|C|1119,346,446,51,2,3,11,112,113,4463|Capital crédité : apports (numéraire, nature), appels, incorporation de réserves, conversion de comptes courants|Capital augmenté par une contrepartie qui n'est ni un apport ni une réserve : augmentation fictive ou erreur d'imputation|CGNC (346, 3461, 3462)
+1111|D|1169,1189,1199,446,51,4461|Capital débité : réduction pour pertes ou remboursement aux associés|Réduction de capital sans imputation de pertes ni dette envers les associés|usage
+114|C|118,119,1161|Réserve légale dotée lors de l'affectation du résultat|Réserve légale dotée hors affectation du résultat|usage
+114|D|111,1169,1189,1199|Réserve légale incorporée au capital ou imputée sur des pertes|Réserve légale utilisée à autre chose (distribution interdite)|usage
+115|C|118,119,116|Autres réserves dotées lors de l'affectation|Réserve dotée hors affectation|usage
+115|D|111,446,1169,1189,1199,116|Réserves incorporées, distribuées ou imputées sur des pertes|Réserve virée vers un compte qui n'est ni capital, ni associés, ni pertes|usage
+116|C|118,119|Report à nouveau crédité lors de l'affectation|Report à nouveau alimenté hors affectation|usage
+116|D|111,115,446,1169,1189,1199|Report à nouveau distribué, incorporé ou imputé|Report à nouveau viré ailleurs|usage
+118|D|114,115,116,446,111,1169|Résultat en instance affecté|Affectation vers un compte inattendu|usage
+119|D|114,115,116,118,446,111|Résultat affecté|Affectation vers un compte inattendu|usage
+1311|C|51,3451,2,1311|Subvention d'investissement reçue ou à recevoir|Subvention constatée sans encaissement ni créance sur l'État|CGNC (3451)
+1319|D|7577|Quote-part de subvention virée au résultat par le compte 7577|Quote-part virée par un autre compte|usage
+135|C|6594|Provisions réglementées dotées par les dotations non courantes|Provision réglementée dotée par un autre compte|usage
+135|D|7594|Provisions réglementées reprises|Reprise par un autre compte|usage
+1481|C|51,55,1481,2,4481|Emprunt encaissé ou consolidé|Emprunt constaté sans encaissement ni immobilisation financée|usage
+1481|D|51,55,1481,4481,111,4463|Emprunt remboursé ou converti|Emprunt soldé sans décaissement : abandon de créance ou compensation à justifier|usage
+15|C|619,639,659,15|Provision pour risques et charges dotée|Provision dotée sans passer par une dotation (résultat non affecté)|CGNC (639)
+15|D|719,739,759,15,6|Provision reprise ou utilisée|Provision soldée sans reprise|CGNC (7194 à 7196)
+
+# ---------------------------------------------------------------- Classe 2
+21|D|7197,51,441,4481,1486,2,6|Charges activées en non-valeurs (transfert de charges) ou acquises|Non-valeur constatée sans charge transférée ni facture|CGNC (7197)
+22,23|D|441,448,1486,51,55,111,112,239,228,2,714,7197,7397,1481,4463,346|Immobilisation acquise (fournisseur, trésorerie), apportée, produite (714) ou transférée d'un en-cours|Immobilisation inscrite contre un compte qui n'est ni un fournisseur, ni la trésorerie, ni un apport, ni une production : à justifier|CGNC (714, 7397) et usage
+22,23|C|651,28,29,2|Sortie d'immobilisation : valeur d'entrée retirée contre la VNA (651) et les amortissements (28)|Sortie d'actif sans VNA : cession ou mise au rebut comptabilisée en diminution directe de l'immobilisation|CGNC (rubrique 23, 6513)
+239|D|441,448,1486,51,714,7197,2|En-cours alimenté par les factures ou la production|En-cours alimenté par un compte inattendu|usage
+239|C|2|En-cours transféré au compte d'immobilisation définitif|En-cours soldé sans mise en service|usage
+24,25|D|51,441,448,1486,4463,111,2,3|Prêt consenti ou titres acquis|Immobilisation financière constatée sans décaissement|usage
+24,25|C|51,651,2,34,6|Remboursement, cession (VNA 6514) ou perte|Sortie d'immobilisation financière inattendue|CGNC (6514)
+28|C|619,659,28|Amortissements dotés|Amortissement constaté sans dotation|CGNC (639) et usage
+28|D|2,719,759|Amortissements retirés à la sortie de l'immobilisation, ou repris|Amortissement réduit sans sortie d'immobilisation ni reprise|CGNC (7191 à 7193, rubrique 23)
+29|C|619,639,659|Provision pour dépréciation dotée|Provision constatée sans dotation|CGNC (639)
+29|D|719,739,759,2|Provision reprise ou soldée à la sortie|Provision réduite sans reprise|CGNC (7194 à 7196)
+
+# ---------------------------------------------------------------- Classe 3
+31|D|6114,6124,713,611,612,441,31|Stock final constaté par la variation de stocks (inventaire intermittent)|Stock augmenté par un compte qui n'est ni une variation ni un achat|fiche 6114, 3111
+31|C|6114,6124,713,611,612,31|Stock initial annulé par la variation de stocks|Stock diminué sans variation de stocks : sortie non expliquée|fiche 6114, 3111
+3421|D|711,712,718,4455,4425,342,751,7,3481,51|Client débité des factures de vente (HT au 711-712, TVA au 4455)|Client débité sans vente ni TVA : refacturation, compensation ou erreur|CGNC (342)
+3421|C|51,55,711,712,7119,7129,3425,3424,3423,4421,342,6182,6585|Client crédité par les règlements, les avoirs (711-712), les effets (3425), les RRR (7119, 7129) ou les avances (4421)|Créance éteinte sans encaissement, avoir ni perte : compensation ou abandon à justifier|CGNC (342)
+3425|C|51,55,342|Effet encaissé à l'échéance|Effet soldé sans encaissement|CGNC (342)
+3427|D|7,445|Facture à établir constatée à la clôture (contre-passée à l'ouverture)|Facture à établir contre un compte inattendu|CGNC (342)
+343|D|51,617,443|Avance au personnel|Avance constatée sans décaissement|CGNC (343)
+3453|D|51|Acomptes d'impôt sur les résultats versés|Acompte constaté sans paiement|CGNC (345)
+3453|C|4453|Acomptes soldés par l'impôt dû|Acompte soldé par un autre compte|CGNC (345)
+3455|D|441,448,1486,51,55,4463,342|TVA récupérable sur factures d'achats|TVA récupérable sans facture ni paiement|fiche 4411
+3455|C|4456,6,2,3455|TVA récupérable soldée par la TVA due, ou réintégrée en charge si non déductible|TVA récupérable soldée par un compte inattendu|CGNC (345)
+3456|D|4456|Crédit de TVA constaté|Crédit de TVA par un autre compte|CGNC (345)
+3463|D|51,55,4463,342|Avance consentie à un associé|Avance à un associé par une contrepartie inattendue|usage
+3481|D|751|Créance sur cession d'immobilisation (prix de cession)|Créance de cession sans produit de cession|CGNC (348)
+3491|D|6|Charges constatées d'avance, débitées à la clôture par le crédit des charges|Charges constatées d'avance contre un compte qui n'est pas une charge|CGNC (349)
+3491|C|6|Contre-passation à l'ouverture|Contre-passation par un autre compte|CGNC (349)
+35|D|51,55,441,448|Titres de placement acquis|Acquisition sans décaissement|usage
+35|C|3482,51,6385,7385|Titres cédés (créance 3482, plus ou moins-value nette)|Sortie de titres inattendue|CGNC (348)
+
+# ---------------------------------------------------------------- Classe 4
+4411|C|6,!6119,!6129,!6149,2,3,3413,3455,4411,4415,1486|Fournisseur crédité des factures TTC (charges HT et TVA récupérable)|Dette fournisseur créée sans charge, immobilisation ni TVA|fiche 4411
+4411|D|51,55,4415,6119,6129,6149,3411,4411,445,3455,6|Fournisseur débité par les règlements, les effets (4415), les RRR obtenus (6119, 6129, 6149), les avances (3411), les avoirs|Dette fournisseur éteinte sans paiement, effet ni avoir : compensation ou abandon à justifier|fiche 4411
+4417|C|6,2,3455|Facture non parvenue constatée à la clôture|FNP contre un compte inattendu|usage
+4432|C|617,4432|Rémunérations dues constatées par la paie|Rémunérations dues sans charge de personnel|usage
+4432|D|51,55,343,4434,445,444,4432|Salaires payés|Salaires dus soldés sans paiement|usage
+4441|C|617,4432|Cotisations CNSS constatées|Cotisation constatée sans paie|usage
+4441|D|51,55|Cotisations CNSS versées|Cotisation soldée sans paiement|usage
+4453|C|670,3453|Impôt sur les résultats dû|Impôt dû contre un compte inattendu|CGNC (345)
+4453|D|51,3453|Impôt sur les résultats payé ou imputé sur les acomptes|Impôt soldé sans paiement ni acompte|CGNC (345)
+4455|C|342,51,55,4425,2,6|TVA facturée sur ventes (ou livraison à soi-même)|TVA facturée sans client ni encaissement|CGNC (342)
+4455|D|4456,342,51|TVA facturée virée à la TVA due, ou annulée par un avoir|TVA facturée soldée par un compte inattendu|CGNC (345)
+4456|D|51,3455,3456|TVA due payée ou imputée|TVA due soldée sans paiement|CGNC (345)
+4463|C|51,55,4465,6311,63114,1111,4463,6,441,3455|Compte courant crédité par des apports de fonds, des dividendes laissés en compte, des intérêts ou des dépenses payées par l'associé|Compte courant crédité par un produit ou une contrepartie inattendue|usage
+4463|D|51,55,3463,111,4463,445|Compte courant remboursé, incorporé au capital ou compensé|Compte courant débité par une contrepartie inattendue|usage
+4465|C|118,119,116,115|Dividendes décidés lors de l'affectation|Dividendes constatés hors affectation|usage
+4465|D|51,55,4463,445|Dividendes payés (net de retenue) ou laissés en compte courant|Dividendes soldés sans paiement|usage
+4481,1486|C|2,3455|Dette sur acquisition d'immobilisation|Dette d'immobilisation sans immobilisation|usage
+4491|C|7|Produits constatés d'avance à la clôture|Produit constaté d'avance contre un compte inattendu|CGNC (349, par symétrie)
+
+# ---------------------------------------------------------------- Classe 5
+5115|D|51|Virement de fonds en transit entre comptes de trésorerie|Virement interne contre un compte qui n'est pas de la trésorerie|usage
+5115|C|51|Virement de fonds reçu|Virement interne contre un compte qui n'est pas de la trésorerie|usage
+5161|D|342,7,4455,51,343,4463,3463,4421,3481|Encaissements en espèces (clients, ventes au comptant, retrait bancaire, apport de l'associé)|Entrée d'espèces d'origine inattendue|CGNC (348) et usage
+5161|C|6,441,443,444,343,51,3455,445,4463,3463,4465,2|Décaissements en espèces (charges, fournisseurs, salaires, dépôt en banque)|Sortie d'espèces vers une contrepartie inattendue|usage
+
+# ---------------------------------------------------------------- Classe 6
+6|D|441,448,51,55,349,6,4463,3463,4417,4432,443,444,445,343,1486,3455,2,15,28,29,39,45,49,59,13,342,4481,5|Charge enregistrée contre un fournisseur, la trésorerie, une dette sociale ou fiscale, ou une régularisation|Charge enregistrée contre un compte inattendu|fiche 4411 et usage
+6|C|441,448,51,55,349,6,342,3455,7197,4463,4417,443,444,445|Charge diminuée par un avoir fournisseur, une régularisation ou un reclassement|Charge diminuée par un compte inattendu (produit, capitaux propres, immobilisation)|usage
+6114,6124|D|31,32|Variation de stocks : stock initial annulé|Variation de stocks contre un compte qui n'est pas un stock|fiche 6114
+6114,6124|C|31,32|Variation de stocks : stock final constaté|Variation de stocks contre un compte qui n'est pas un stock|fiche 6114
+617|D|4432,4437,443,444,445,51,55,343,4463,617|Charges de personnel constatées par la paie|Charge de personnel contre un compte inattendu|usage
+619,639,659|D|28,29,15,39,45,49,59,135,13|Dotations : la contrepartie est un amortissement ou une provision (rubriques 15, 28, 29, 39, 45, 59)|Dotation qui ne crée ni amortissement ni provision|CGNC (639)
+651|D|2|Valeur nette d'amortissements de l'immobilisation sortie|VNA sans sortie d'immobilisation|CGNC (rubrique 23)
+6182,6585|D|342,34,6182,6585,4455|Créance passée en perte|Perte sur créance sans créance soldée|CGNC (342)
+6311|D|51,55,14,44,4493,6311|Intérêts payés ou courus|Intérêts contre un compte inattendu|usage
+670|D|4453,3453|Impôt sur les résultats constaté|Impôt contre un compte inattendu|CGNC (345)
+
+# ---------------------------------------------------------------- Classe 7
+71|C|342,51,55,4421,7,3427,4491,4463,3463,1|Produit constaté contre un client, la trésorerie ou une avance|Produit constaté contre un compte inattendu|CGNC (342)
+711,712|C|342,51,55,4421,711,712,3427,4491|Ventes : facture au client (3421) ou vente au comptant (trésorerie)|Vente constatée sans client ni encaissement : compensation, échange ou opération fictive|CGNC (342)
+711,712|D|342,51,55,711,712,4455|Avoir sur vente (retour de marchandises) au crédit du client|Vente diminuée sans avoir au client|CGNC (342)
+7119,7129|D|342,51|RRR accordés hors facture, au crédit du client|RRR accordés sans client|CGNC (342)
+713|C|3|Variation des stocks de produits : stock final|Variation contre un compte qui n'est pas un stock|fiche 6114 par analogie
+713|D|3|Variation des stocks de produits : stock initial|Variation contre un compte qui n'est pas un stock|fiche 6114 par analogie
+714|C|2|Immobilisation produite par l'entreprise pour elle-même|Production immobilisée sans immobilisation|CGNC (7197)
+716|C|3451,51|Subvention d'exploitation reçue ou à recevoir|Subvention sans créance sur l'État ni encaissement|CGNC (716)
+719,739,759|C|28,29,15,39,45,49,59,135,2,6,3,4|Reprises sur amortissements et provisions, ou transferts de charges|Reprise sans amortissement ni provision repris|CGNC (7191 à 7197)
+751|C|3481,51|Produit de cession d'immobilisation (prix HT)|Produit de cession sans créance de cession ni encaissement|CGNC (348, rubrique 23)
+7577|C|1319|Quote-part de subvention d'investissement virée au résultat|Reprise de subvention sans le compte 1319|usage
