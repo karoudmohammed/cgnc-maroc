@@ -1,6 +1,6 @@
 ---
 name: audit-comptable
-description: Audite une balance générale ou un grand livre marocain au regard du CGNC et du Code général des impôts 2026, relève les incohérences (équilibre, sens des soldes, comptes hors plan, concordances, continuité avec N-1, caisse créditrice, doublons), signale les comptes à risque selon leur nature quel que soit leur montant, indique si chaque solde vient de l'exercice précédent, et donne pour chaque compte les risques fiscaux et les déclarations liées. À utiliser quand l'utilisateur demande de contrôler, auditer, revoir ou fiabiliser une balance ou un grand livre, ou d'en apprécier les risques fiscaux.
+description: Audite une balance générale ou un grand livre marocain sous trois angles, comptable (CGNC), juridique (droit des sociétés, code de commerce) et fiscal (Code général des impôts 2026), relève les incohérences (équilibre, sens des soldes, comptes hors plan, concordances, continuité avec N-1, caisse créditrice, doublons), signale les comptes à risque selon leur nature quel que soit leur montant, indique si chaque solde vient de l'exercice précédent, et donne pour chaque compte les risques fiscaux et juridiques et les déclarations ou formalités liées. À utiliser quand l'utilisateur demande de contrôler, auditer, revoir ou fiabiliser une balance ou un grand livre, ou d'en apprécier les risques fiscaux ou juridiques.
 ---
 
 # Audit de cohérence CGNC
@@ -8,6 +8,8 @@ description: Audite une balance générale ou un grand livre marocain au regard 
 Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"`.
 
 **Avant le premier calcul de la conversation**, lis et applique `${CLAUDE_PLUGIN_ROOT}/PREREQUIS.md` : il vérifie Python et `openpyxl` sur le poste et installe ce qui manque.
+
+**Règle du cabinet : triple contrôle.** Avant de conclure sur un compte, un risque ou une écriture, examine-le sous les trois angles comptable, juridique et fiscal, en suivant `${CLAUDE_PLUGIN_ROOT}/TRIPLE_CONTROLE.md`. Si la loi interdit l'opération, le risque juridique prime sur le traitement fiscal.
 
 ## Déroulement
 
@@ -27,7 +29,7 @@ Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"`.
 
 - Pour chaque risque par nature, le champ `lien_n1` dit si le solde vient de l'exercice précédent (`part_n1` en donne le montant estimé, en supposant que les mouvements qui réduisent le solde apurent d'abord l'ouverture). Signale en priorité les soldes anciens non apurés sur les comptes d'attente, de tiers et de TVA.
 - Puis les **contrôles fiscaux** (cotisation minimale, impôt sur les sociétés, contribution sociale de solidarité, acomptes, dons, TVA, espèces) : ce sont des ordres de grandeur, pas une liasse fiscale ; dis-le.
-- La feuille « Risques fiscaux » liste les seuls comptes qui portent un risque fiscal, avec ce que le compte a enregistré, les déclarations liées et les articles du CGI 2026. Avant de citer un article à l'utilisateur, relis-le dans Houjja (document « CGI-2026.pdf ») : le référentiel résume, le texte fait foi.
+- La feuille « Risques fiscaux et juridiques » liste les seuls comptes qui portent un risque fiscal, avec ce que le compte a enregistré, les déclarations liées et les articles du CGI 2026. Avant de citer un article à l'utilisateur, relis-le dans Houjja (document « CGI-2026.pdf ») : le référentiel résume, le texte fait foi.
 
 ## Référentiel des risques
 

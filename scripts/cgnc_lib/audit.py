@@ -246,7 +246,9 @@ def auditer(bal: Balance, gl: GrandLivre | None = None, bal_ref: Balance | None 
     cp, capital = m["capitaux_propres"], e["passif"].get("111", 0.0)
     if capital > 0 and cp < capital / 4:
         constat("C21", "anomalie", f"Situation nette ({cp:,.2f}) inférieure au quart du capital ({capital:,.2f}) : "
-                "obligations légales de régularisation et question de la continuité d'exploitation", "11",
+                "dans les 3 mois suivant l'approbation des comptes, convoquer l'assemblée extraordinaire (SA) ou consulter les "
+                "associés (SARL) sur la dissolution anticipée, puis déposer, inscrire et publier la décision ; question de la "
+                "continuité d'exploitation", "11",
                 houjja="situation nette inférieure au quart du capital social")
     # --- C27 / C28 distribution prélevée sur des réserves non distribuables (loi 17-95, art. 329 à 331)
     cp_cpts = [x for x in comptes if chiffres(x.numero).startswith("11")]
@@ -264,6 +266,20 @@ def auditer(bal: Balance, gl: GrandLivre | None = None, bal_ref: Balance | None 
                     f"nette ({fr(cp)}) est inférieure au capital augmenté des réserves non distribuables ({fr(non_dist)}) : "
                     "aucune distribution n'est permise dans ce cas", "11", montant=non_dist - cp,
                     houjja="distribution interdite situation nette inférieure au capital et réserves")
+    # --- C29 dotation de la réserve légale (loi 17-95, art. 329 : 5 % du bénéfice diminué des pertes antérieures,
+    #     jusqu'au dixième du capital)
+    benef = sum(x.md for x in comptes if chiffres(x.numero).startswith(("1181", "1191")))
+    if benef > TOL and capital > 0:
+        pertes = sum(max(x.net_ouv, 0) for x in comptes if chiffres(x.numero).startswith(("1169", "1189", "1199")))
+        rl = [x for x in comptes if chiffres(x.numero).startswith("114")]
+        ouv_rl = -sum(x.net_ouv for x in rl)
+        dote = sum(x.mc for x in rl)
+        requis = min(0.05 * max(benef - pertes, 0), max(capital / 10 - ouv_rl, 0))
+        if dote < requis - 1:
+            constat("C29", "attention", f"Bénéfice affecté dans l'exercice ({fr(benef)}) : la réserve légale n'a été dotée que de "
+                    f"{fr(dote)} alors que 5 % du bénéfice diminué des pertes antérieures, dans la limite du dixième du "
+                    f"capital, représente {fr(requis)}. Vérifier la décision d'affectation", "114", requis - dote,
+                    houjja="réserve légale prélèvement 5 % dixième du capital")
     # --- C22 écarts de conversion actif sans provision
     eca = bal.somme(("27", "37"))
     if eca > TOL and -bal.somme(("1516", "4506")) + TOL < eca:

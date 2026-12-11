@@ -1,9 +1,12 @@
-# cgnc-maroc
+<p align="center"><img src="assets/icon.png" width="128" alt=""></p>
 
-**Un assistant de cabinet pour le plan comptable marocain.**
-Vous donnez à Claude une balance ou un grand livre ; il vous rend des états de synthèse prêts à relire, une revue analytique, un audit de cohérence et une cartographie des risques fiscaux, compte par compte, selon le Code général des impôts 2026.
+<h1 align="center">maroc-revue-comptable</h1>
 
-> ⚠️ **À lire avant usage.** Cet outil aide à la revue ; il ne signe rien à votre place. Les états, contrôles et montants fiscaux qu'il produit ne remplacent ni l'examen des pièces, ni le jugement d'un professionnel, ni un conseil comptable, fiscal ou juridique. Ses référentiels résument des textes et n'ont pas encore été revus par un fiscaliste : seuls le CGNC, le CGI et les textes officiels en vigueur font foi. Vérifiez chaque conclusion avant de l'utiliser.
+<p align="center"><b>La revue comptable, fiscale et juridique des sociétés marocaines, à partir d'une simple balance.</b></p>
+
+Vous donnez à Claude une balance ou un grand livre ; il vous rend des états de synthèse prêts à relire, une revue analytique, un audit de cohérence et une cartographie des risques de chaque compte, vus sous trois angles : **comptable** (CGNC), **fiscal** (CGI 2026) et **juridique** (droit des sociétés, code de commerce).
+
+> ⚠️ **À lire avant usage.** Cet outil aide à la revue ; il ne signe rien à votre place. Les états, contrôles et montants fiscaux qu'il produit ne remplacent ni l'examen des pièces, ni le jugement d'un professionnel, ni un conseil comptable, fiscal ou juridique. Ses référentiels résument des textes et n'ont pas encore été revus par un fiscaliste ni par un juriste : seuls le CGNC, le CGI, les lois et les textes officiels en vigueur font foi. Vérifiez chaque conclusion avant de l'utiliser.
 
 ---
 
@@ -11,10 +14,10 @@ Vous donnez à Claude une balance ou un grand livre ; il vous rend des états de
 
 ```mermaid
 flowchart LR
-    A["📄 Votre balance<br/>ou grand livre<br/>(Excel ou CSV)"] --> B(("🤖 Claude<br/>+ cgnc-maroc"))
+    A["📄 Votre balance<br/>ou grand livre<br/>(Excel ou CSV)"] --> B(("🤖 Claude<br/>+ maroc-revue-comptable"))
     N["📄 Balance N-1<br/>(conseillée)"] -.-> B
     B --> C["📊 Classeur d'états<br/>Bilan, CPC, ESG, TF,<br/>revue analytique"]
-    B --> D["🔍 Classeur d'audit<br/>incohérences, risques,<br/>fiscalité CGI 2026"]
+    B --> D["🔍 Classeur d'audit<br/>incohérences, risques<br/>fiscaux et juridiques"]
     B --> E["🧾 Copie de la liasse<br/>DGI remplie"]
     H[("📚 Houjja<br/>textes officiels")] -.-> B
 ```
@@ -25,9 +28,23 @@ flowchart LR
 | **Comprendre ce qui a bougé** d'une année sur l'autre | Une revue analytique : variations des postes, des soldes de gestion et de 15 ratios |
 | **Fiabiliser** une balance ou un grand livre | Les incohérences au regard du CGNC, classées de la plus grave à la simple information |
 | Savoir **où regarder en priorité** | Les comptes sensibles par nature, et si leur solde traîne depuis l'exercice précédent |
-| Préparer la **revue fiscale** | Pour chaque compte, l'impôt concerné, le risque, la déclaration liée et l'article du CGI 2026 |
+| Préparer la **revue fiscale et juridique** | Pour chaque compte, l'impôt ou la règle de droit en jeu, le risque, la déclaration ou formalité liée, et le texte à relire |
 | Gagner du temps sur la **liasse** | Une copie de votre modèle de liasse DGI, remplie avec les balances N et N-1 |
 | Une réponse sur **un compte** ou une écriture | L'explication du compte, son rattachement au CGNC, l'écriture proposée, textes à l'appui |
+
+---
+
+## 🔺 La règle d'or : le triple contrôle
+
+Aucun compte n'est jugé sous un seul angle. Pour chacun, le plugin et Claude se posent trois questions :
+
+| Angle | La question | Les textes |
+|---|---|---|
+| 📒 **Comptable** | Que s'est-il réellement passé sur ce compte ? | CGNC, fiches de fonctionnement des comptes |
+| ⚖️ **Juridique** | La loi permet-elle l'opération, ou impose-t-elle une formalité ? | Loi 17-95 (SA), loi 5-96 (SARL), code de commerce |
+| 🧾 **Fiscal** | Quelle conséquence pour l'impôt ? | Code général des impôts 2026 |
+
+**Quand la loi interdit une opération, l'angle juridique l'emporte.** Exemple : sortir de l'argent de la réserve légale ressemble, vu du fisc, à un dividende soumis à retenue à la source ; en droit, c'est interdit (dividende fictif). Le plugin le signale donc comme une anomalie, pas comme une simple retenue à vérifier.
 
 ---
 
@@ -39,7 +56,7 @@ Pas de commande à retenir. Déposez vos fichiers dans la conversation et demand
 
 > 💬 *« Audite ce grand livre et dis-moi ce qui ne va pas. »*
 
-> 💬 *« Quels sont les risques fiscaux de cette balance ? Quelles déclarations dois-je vérifier ? »*
+> 💬 *« Quels sont les risques fiscaux et juridiques de cette balance ? Quelles déclarations dois-je vérifier ? »*
 
 > 💬 *« Remplis la liasse fiscale à partir de ces balances. »* (joignez votre modèle de liasse)
 
@@ -85,7 +102,7 @@ Chaque classeur s'ouvre sur un **Sommaire** : chiffres clés, points à retenir,
 |---|---|
 | **Incohérences** | 33 contrôles : balance équilibrée, solde de sens anormal, caisse créditrice, amortissements supérieurs à la valeur brute, ouverture différente de la clôture N-1, journaux déséquilibrés, écritures en double… |
 | **Risques par nature** | Les comptes sensibles (attente, associés, parties liées, exercices antérieurs, provisions…), la diligence à mener, et **la part du solde qui vient de N-1 sans avoir été apurée** |
-| **Risques fiscaux** | L'audit fiscal compte par compte (détaillé ci-dessous) |
+| **Risques fiscaux et juridiques** | L'audit fiscal et juridique compte par compte (détaillé ci-dessous) |
 | **Contrôles fiscaux** | Les calculs fiscaux de vraisemblance |
 | **Échéancier fiscal** | Les déclarations et versements à venir, avec leurs dates |
 | Balance | Tous les comptes, avec leur lien à N-1, leur niveau de risque et les impôts concernés |
@@ -93,11 +110,11 @@ Chaque classeur s'ouvre sur un **Sommaire** : chiffres clés, points à retenir,
 
 ---
 
-## 🧾 L'audit fiscal, en clair
+## 🧾 L'audit fiscal et juridique, en clair
 
 ### Un risque n'est signalé que s'il existe vraiment
 
-Le plugin ne colle pas une liste de risques sur chaque compte. Il regarde **ce que le compte a réellement enregistré** dans l'exercice, puis le rapproche du CGI 2026.
+Le plugin ne colle pas une liste de risques sur chaque compte. Il regarde **ce que le compte a réellement enregistré** dans l'exercice, puis le rapproche du CGI 2026 et du droit des affaires.
 
 | Exemple | Ce que fait le plugin |
 |---|---|
@@ -108,14 +125,19 @@ Le plugin ne colle pas une liste de risques sur chaque compte. Il regarde **ce q
 | Capital crédité (augmentation de capital) | ⚠️ **Droits d'enregistrement** : exonération ou droit applicable selon le mode d'apport |
 | Immobilisation acquise dans l'année | ⚠️ Base d'amortissement, TVA, paiement en espèces |
 | Banque | **Rien à signaler** en propre : les risques sont portés par les charges et produits qu'elle règle |
+| Avance de la société à un associé ou un gérant | ⛔ **Interdit** pour un gérant ou associé personne physique de SARL, et pour un administrateur de SA : le contrat est nul |
+| Compte courant d'associé mouvementé | ⚠️ **Convention réglementée** : autorisation, rapport spécial, approbation par l'assemblée |
+| Fournisseurs (chiffre d'affaires au-delà de 2 MDH) | ⚠️ **Délais de paiement** : 60 ou 120 jours au plus, déclaration trimestrielle, amende en cas de retard |
 
-Pour chaque risque retenu, la feuille indique : ce que le compte a enregistré, le risque fiscal, **les déclarations et versements liés**, et **les articles du CGI 2026** à relire.
+Pour chaque risque retenu, la feuille indique : ce que le compte a enregistré, le risque, **les déclarations, versements et formalités liés**, et **les textes** à relire.
 
-### Les impôts couverts
+### Ce qui est couvert
 
-**IS** · **TVA** · **IR sur salaires** · **retenues à la source** (dividendes, intérêts, honoraires, loyers, non-résidents) · **contribution sociale de solidarité** · **droits d'enregistrement** · **risques de contrôle fiscal** (espèces, comptes d'attente, prescription)
+**Fiscal :** **IS** · **TVA** · **IR sur salaires** · **retenues à la source** (dividendes, intérêts, honoraires, loyers, non-résidents) · **contribution sociale de solidarité** · **droits d'enregistrement** · **risques de contrôle fiscal** (espèces, comptes d'attente, prescription)
 
-Les 413 comptes du plan CGNC (classes 1 à 7) ont été examinés, pas seulement ceux d'un client. 22 n'ont pas de risque fiscal propre (banques, emprunts bancaires, dépôts et cautionnements…) ; la liste et la raison figurent dans le référentiel.
+**Juridique :** réserves non distribuables et dividendes fictifs · prêts interdits aux associés et dirigeants · conventions réglementées · libération du capital · paiement des dividendes · capitaux propres inférieurs au quart du capital · dotation de la réserve légale · délais de paiement fournisseurs
+
+Les 413 comptes du plan CGNC (classes 1 à 7) ont été examinés sous l'angle fiscal, pas seulement ceux d'un client ; l'angle juridique couvre les comptes de capitaux propres, d'associés, de dividendes et de fournisseurs. 22 n'ont pas de risque fiscal propre (banques, emprunts bancaires, dépôts et cautionnements…) ; la liste et la raison figurent dans le référentiel.
 
 ### Les calculs de vraisemblance
 
@@ -137,23 +159,25 @@ Ce sont des **ordres de grandeur** pour orienter la revue, calculés à partir d
 
 ## 📚 Houjja : les textes à l'appui
 
-Le plugin travaille avec le connecteur **Houjja**, la bibliothèque des textes marocains (CGNC, CGI par édition, avis du CNC, plans sectoriels, lois). Quand Claude cite un seuil, un taux ou un article, il le cherche dans Houjja et vous donne la référence. Sans Houjja, les calculs fonctionnent, mais Claude vous dira qu'il ne peut pas citer de texte.
+Le plugin travaille avec le connecteur **Houjja**, la bibliothèque des textes marocains (CGNC, CGI par édition, avis du CNC, plans sectoriels, lois sur les sociétés, code de commerce). Les trois angles du triple contrôle y sont vérifiés. Quand Claude cite un seuil, un taux ou un article, il le cherche dans Houjja et vous donne la référence. Sans Houjja, les calculs fonctionnent, mais Claude vous dira qu'il ne peut pas citer de texte.
 
 ---
 
-## Installer le plugin
+## Installer le plugin dans Claude (recommandé)
 
 1. Ouvrez **Claude Code** : dans l'application Claude de bureau, onglet *Code*, ou dans un terminal.
 2. Tapez :
    ```
-   /plugin install cgnc-maroc --marketplace karoudmohammed/cgnc-maroc
+   /plugin install maroc-revue-comptable --marketplace karoudmohammed/maroc-revue-comptable
    ```
    Sur une version plus ancienne de Claude Code, tapez plutôt ces deux lignes :
    ```
-   /plugin marketplace add karoudmohammed/cgnc-maroc
-   /plugin install cgnc-maroc@cgnc-maroc
+   /plugin marketplace add karoudmohammed/maroc-revue-comptable
+   /plugin install maroc-revue-comptable@maroc-revue-comptable
    ```
-3. C'est tout. Pour recevoir les nouvelles versions : `/plugin update cgnc-maroc`.
+3. C'est tout. Pour recevoir les nouvelles versions : `/plugin update maroc-revue-comptable`.
+
+Vous aviez installé l'ancienne version `cgnc-maroc` ? Désinstallez-la d'abord : `/plugin uninstall cgnc-maroc`.
 
 Tant que le dépôt est privé, il faut avoir été invité sur GitHub.
 
@@ -167,6 +191,30 @@ Tant que le dépôt est privé, il faut avoir été invité sur GitHub.
 | openpyxl | Lit et écrit les fichiers Excel | Oui (Claude l'installe) |
 | Excel sous Windows | Remplir la liasse DGI | Seulement pour la liasse |
 | Connecteur Houjja | Citer les textes officiels | Conseillé |
+
+---
+
+## Utiliser avec ChatGPT
+
+Le plugin est conçu pour Claude ; ChatGPT ne sait pas l'installer tel quel. Vous pouvez toutefois créer un **GPT personnalisé** qui fait tourner les mêmes calculs. *Cette voie n'a pas encore été testée par le cabinet.*
+
+1. Sur GitHub, ouvrez le dépôt, cliquez sur **Code**, puis **Download ZIP**. Gardez le fichier tel quel, `maroc-revue-comptable-main.zip`.
+2. Dans ChatGPT, ouvrez **Explorer les GPT**, puis **Créer**, et passez à l'onglet **Configurer**.
+3. Nom : *Revue comptable Maroc*. Image : le fichier `assets/icon.png` du dépôt.
+4. **Instructions** : copiez tout le contenu du fichier `chatgpt/INSTRUCTIONS_GPT.md`.
+5. **Connaissances** : téléversez le fichier ZIP de l'étape 1.
+6. **Fonctionnalités** : cochez **Interpréteur de code et analyse de données**.
+7. Enregistrez, en le partageant seulement avec votre équipe.
+
+Ce qui change par rapport à Claude :
+
+| | Claude + plugin | GPT personnalisé |
+|---|---|---|
+| États, revue analytique, audit | ✅ | ✅ (calculs dans l'espace de ChatGPT) |
+| Liasse DGI remplie | ✅ (Excel sous Windows) | ❌ : collez la feuille « Balance N » à la main |
+| Textes vérifiés dans Houjja | ✅ | ❌ : les articles des référentiels sont cités sans pouvoir être relus |
+| Mises à jour | `/plugin update` | Téléverser à nouveau le ZIP à chaque version |
+| Où sont traités les fichiers clients | Sur votre poste | Dans l'espace de calcul de ChatGPT |
 
 ---
 
@@ -220,7 +268,7 @@ python scripts/cgnc.py compte 3421 61462
 |---|---|
 | `data/plan_cgnc.txt` | Plan de comptes du CGNC, classes 1 à 8 (Code comptable tome 2 et fiches par compte, via Houjja) |
 | `data/risques_nature.txt` | Risques par nature de compte : niveau, risque, diligence, recherche Houjja. À adapter par le cabinet |
-| `data/fiscalite_cgi.txt` | Lien entre comptes du CGNC et CGI 2026 : impôt, condition de déclenchement, fait comptable, risque, déclarations, articles |
+| `data/fiscalite_cgi.txt` | Lien entre comptes du CGNC, CGI 2026 et droit des affaires : impôt ou domaine du droit, condition de déclenchement, fait comptable, risque, déclarations ou formalités, textes |
 
 ### Structure
 
@@ -229,6 +277,9 @@ python scripts/cgnc.py compte 3421 61462
 | `skills/` | Les trois skills : `etats-de-synthese`, `audit-comptable`, `plan-comptable` |
 | `scripts/cgnc_lib/` | Lecture des fichiers, états, analytique, audit, fiscalité, liasse, mise en forme Excel |
 | `PREREQUIS.md` | Ce que Claude vérifie et installe sur le poste |
+| `TRIPLE_CONTROLE.md` | La règle du triple contrôle comptable, juridique, fiscal |
+| `chatgpt/` | Les instructions du GPT personnalisé |
+| `assets/` | L'icône |
 | `.claude-plugin/` | Manifeste du plugin et de la marketplace |
 
 </details>

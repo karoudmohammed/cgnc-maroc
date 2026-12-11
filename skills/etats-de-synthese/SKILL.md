@@ -11,6 +11,8 @@ Script : `python "${CLAUDE_PLUGIN_ROOT}/scripts/cgnc.py"` (Python 3.10 ou plus e
 
 **Avant le premier calcul de la conversation**, lis et applique `${CLAUDE_PLUGIN_ROOT}/PREREQUIS.md` : il vérifie Python et `openpyxl` sur le poste et installe ce qui manque.
 
+**Règle du cabinet : triple contrôle.** Avant de conclure sur un compte, un risque ou une écriture, examine-le sous les trois angles comptable, juridique et fiscal, en suivant `${CLAUDE_PLUGIN_ROOT}/TRIPLE_CONTROLE.md`. Si la loi interdit l'opération, le risque juridique prime sur le traitement fiscal.
+
 ## Déroulement
 
 1. **Inspecter chaque fichier** avant tout calcul :

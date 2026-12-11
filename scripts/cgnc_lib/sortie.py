@@ -131,7 +131,7 @@ def _sommaire(wb: Workbook, titre: str, societe: str, exercice: str, chiffres: l
     ws["A1"].font = TITRE
     ws["A2"] = f"{societe} — exercice {exercice}"
     ws["A2"].font = Font(name=POLICE, size=12, bold=True)
-    ws["A3"] = f"Établi le {datetime.now():%d/%m/%Y à %H:%M} avec le plugin cgnc-maroc. Montants en dirhams."
+    ws["A3"] = f"Établi le {datetime.now():%d/%m/%Y à %H:%M} avec le plugin maroc-revue-comptable. Montants en dirhams."
     ws["A3"].font = SOUS
     r = 5
     if chiffres:
@@ -533,16 +533,20 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
     f.fin()
 
     if fiscaux is not None:
-        f = Feuille(wb, "Risques fiscaux", "Risques fiscaux par compte — Code général des impôts 2026", sous,
-                    ["Compte", "Intitulé", "Mouvements débit", "Mouvements crédit", "Solde de clôture (débit +)", "Impôt",
-                     "Ce que le compte a enregistré", "Risque fiscal", "Déclarations et versements liés",
-                     "Articles du CGI 2026"],
+        f = Feuille(wb, "Risques fiscaux et juridiques", "Risques fiscaux et juridiques par compte — CGI 2026 et droit des affaires", sous,
+                    ["Compte", "Intitulé", "Mouvements débit", "Mouvements crédit", "Solde de clôture (débit +)", "Impôt ou domaine du droit",
+                     "Ce que le compte a enregistré", "Risque", "Déclarations, versements et formalités liés",
+                     "Textes (CGI 2026, lois)"],
                     [12, 28, 15, 15, 15, 16, 40, 58, 46, 20], filtre=True, enroule=(1, 5, 6, 7, 8, 9),
-                    intro="Un compte n'apparaît ici que s'il porte réellement un risque fiscal : le risque est retenu "
+                    intro="Chaque compte est vu sous trois angles : ce qu'il a enregistré (comptable), l'impôt qu'il met en jeu "
+                          "(fiscal) et ce que la loi permet ou impose (juridique). Un compte n'apparaît ici que s'il porte "
+                          "réellement un risque : le risque est retenu "
                           "seulement si le fait comptable qui le déclenche s'est produit (compte débité, crédité, solde "
                           "débiteur ou créditeur), d'après le fonctionnement du compte dans le CGNC. Un compte absent "
-                          "(par exemple une réserve non mouvementée ou la banque) n'emporte pas de risque fiscal propre. "
-                          "Les articles cités viennent du CGI édition 2026 (bibliothèque Houjja) : relisez-les avant de conclure.")
+                          "(par exemple une réserve non mouvementée ou la banque) n'emporte pas de risque propre. Quand la loi "
+                          "interdit une opération, le risque juridique prime sur le traitement fiscal. Les textes cités "
+                          "(CGI édition 2026, lois sur les sociétés, code de commerce) viennent de la bibliothèque Houjja : "
+                          "relisez-les avant de conclure.")
         for r in fiscaux:
             f.ligne([r["compte"], r["libelle"], _v(r["md"]), _v(r["mc"]), _v(r["solde"]), r["impot"], r["fait"],
                      r["risque"], r["declarations"], r["articles"]])
@@ -627,8 +631,8 @@ def ecrire_audit(chemin: str, societe: str, exercice: str, constats: list[dict],
     feuilles = [("Incohérences", "Contrôles de cohérence de la balance et du grand livre au regard du CGNC."),
                 ("Risques par nature", "Comptes sensibles par nature, avec la balance et le lien avec l'exercice précédent.")]
     if fiscaux is not None:
-        feuilles.append(("Risques fiscaux", "Les comptes qui portent un risque fiscal : ce qu'ils ont enregistré, le risque, les déclarations liées et "
-                                            "les articles du CGI 2026."))
+        feuilles.append(("Risques fiscaux et juridiques", "Les comptes qui portent un risque : ce qu'ils ont enregistré, "
+                                            "l'impôt ou la règle de droit en jeu, les formalités liées et les textes."))
     if ctl_fiscaux is not None:
         feuilles.append(("Contrôles fiscaux", "Cotisation minimale, impôt sur les sociétés, contribution de solidarité, "
                                               "acomptes, dons, TVA, espèces."))

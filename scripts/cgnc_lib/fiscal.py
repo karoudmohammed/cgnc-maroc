@@ -17,7 +17,8 @@ from .lecture import Balance, GrandLivre
 from .plan import _DATA, chiffres, exercices_anterieurs, rattacher
 
 ORDRE_IMPOTS = ["IS", "TVA", "IR salaires", "Retenues à la source", "Contribution sociale de solidarité",
-                "Enregistrement", "Contrôle fiscal"]
+                "Enregistrement", "Contrôle fiscal", "Droit des sociétés", "Droit commercial", "Droit social"]
+DOMAINES_JURIDIQUES = {"Droit des sociétés", "Droit commercial", "Droit social"}
 
 
 def fr(x: float) -> str:
