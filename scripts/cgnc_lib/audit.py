@@ -248,6 +248,22 @@ def auditer(bal: Balance, gl: GrandLivre | None = None, bal_ref: Balance | None 
         constat("C21", "anomalie", f"Situation nette ({cp:,.2f}) inférieure au quart du capital ({capital:,.2f}) : "
                 "obligations légales de régularisation et question de la continuité d'exploitation", "11",
                 houjja="situation nette inférieure au quart du capital social")
+    # --- C27 / C28 distribution prélevée sur des réserves non distribuables (loi 17-95, art. 329 à 331)
+    cp_cpts = [x for x in comptes if chiffres(x.numero).startswith("11")]
+    sortie_cp = sum(x.md for x in cp_cpts) - sum(x.mc for x in cp_cpts)
+    if sortie_cp > TOL:
+        nd = [x for x in cp_cpts if chiffres(x.numero).startswith(("114", "113")) and x.md > TOL]
+        if nd:
+            constat("C27", "anomalie", "Réserve légale ou écart de réévaluation débité alors que des fonds sortent des "
+                    f"capitaux propres ({fr(sortie_cp)}) : ces postes ne sont pas distribuables, une distribution "
+                    "prélevée sur eux serait un dividende fictif. Obtenir le procès-verbal d'affectation",
+                    _liste(x.numero for x in nd), sum(x.md for x in nd), houjja="réserve légale non distribuable dividende fictif")
+        non_dist = -sum(x.net for x in cp_cpts if chiffres(x.numero).startswith(("111", "113", "114")))
+        if cp < non_dist - TOL:
+            constat("C28", "anomalie", f"Des fonds sont sortis des capitaux propres ({fr(sortie_cp)}) alors que la situation "
+                    f"nette ({fr(cp)}) est inférieure au capital augmenté des réserves non distribuables ({fr(non_dist)}) : "
+                    "aucune distribution n'est permise dans ce cas", "11", montant=non_dist - cp,
+                    houjja="distribution interdite situation nette inférieure au capital et réserves")
     # --- C22 écarts de conversion actif sans provision
     eca = bal.somme(("27", "37"))
     if eca > TOL and -bal.somme(("1516", "4506")) + TOL < eca:

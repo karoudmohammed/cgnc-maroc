@@ -102,7 +102,8 @@ Le plugin ne colle pas une liste de risques sur chaque compte. Il regarde **ce q
 | Exemple | Ce que fait le plugin |
 |---|---|
 | Réserve légale, sans mouvement | **Rien à signaler** : une réserve qui dort n'a pas d'enjeu fiscal |
-| Réserve légale débitée, et de l'argent sort des capitaux propres | ⚠️ Possible **distribution** : retenue à la source de 10 % à vérifier |
+| Réserve légale débitée, et de l'argent sort des capitaux propres | ⛔ **Anomalie** : la réserve légale n'est pas distribuable (loi 17-95). Une distribution prélevée sur elle serait un dividende fictif ; le plugin demande à quoi elle a servi |
+| Réserve facultative débitée, et de l'argent sort des capitaux propres | ⚠️ Possible **distribution** : retenue à la source de 10 % à vérifier |
 | Report à nouveau débité pour éponger une perte | **Rien à signaler** : c'est une affectation interne, pas une distribution |
 | Capital crédité (augmentation de capital) | ⚠️ **Droits d'enregistrement** : exonération ou droit applicable selon le mode d'apport |
 | Immobilisation acquise dans l'année | ⚠️ Base d'amortissement, TVA, paiement en espèces |
